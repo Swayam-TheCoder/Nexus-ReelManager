@@ -1,0 +1,200 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum ReelStatus {
+  PROCESSING
+  PENDING_REVIEW
+  NEEDS_INPUT
+  APPROVED
+  REJECTED
+  FAILED
+}
+
+enum ReelPriority {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+model User {
+  id              String    @id @default(cuid())
+  name            String
+  email           String    @unique
+  passwordHash    String?
+  emailVerifiedAt DateTime?
+  avatarUrl       String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  authAccounts               AuthAccount[]
+  sessions                   Session[]
+  emailVerificationCodes     EmailVerificationCode[]
+  passwordResetCodes         PasswordResetCode[]
+  passwordResetAuthorizations PasswordResetAuthorization[]
+  categories                 Category[]
+  reels                      Reel[]
+  personalTags               PersonalTag[]
+}
+
+model AuthAccount {
+  id                String   @id @default(cuid())
+  userId            String
+  provider          String
+  providerAccountId String
+  createdAt         DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+}
+
+model Session {
+  id               String   @id @default(cuid())
+  userId           String
+  sessionTokenHash String   @unique
+  expiresAt        DateTime
+  userAgent        String?
+  ipAddress        String?
+  createdAt        DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model EmailVerificationCode {
+  id        String    @id @default(cuid())
+  userId    String
+  codeHash  String
+  expiresAt DateTime
+  attempts  Int       @default(0)
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model PasswordResetCode {
+  id        String    @id @default(cuid())
+  userId    String
+  codeHash  String
+  expiresAt DateTime
+  attempts  Int       @default(0)
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model PasswordResetAuthorization {
+  id        String    @id @default(cuid())
+  userId    String
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model Category {
+  id          String   @id @default(cuid())
+  userId      String
+  name        String
+  description String?
+  icon        String   @default("Folder")
+  parentId    String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user     User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  parent   Category?  @relation("CategoryHierarchy", fields: [parentId], references: [id], onDelete: SetNull)
+  children Category[] @relation("CategoryHierarchy")
+  reels    Reel[]
+
+  @@unique([userId, name])
+  @@index([userId])
+  @@index([parentId])
+}
+
+model Reel {
+  id                    String       @id @default(cuid())
+  userId                String
+  categoryId            String?
+  suggestedCategoryName String?
+  instagramUrl          String
+  shortcode             String
+  title                 String?
+  description           String?
+  aiSummary             String?
+  keyTakeaways          String[]     @default([])
+  status                ReelStatus   @default(PROCESSING)
+  priority              ReelPriority @default(MEDIUM)
+  watched               Boolean      @default(false)
+  watchedAt             DateTime?
+  sourceCaption         String?
+  sourceDescription     String?
+  sourceTranscript      String?
+  personalNotes         String?
+  thumbnailUrl          String?
+  authorName            String?
+  aiModelUsed           String?
+  aiError               String?
+  createdAt             DateTime     @default(now())
+  updatedAt             DateTime     @updatedAt
+  approvedAt            DateTime?
+
+  user         User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category     Category?         @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  personalTags ReelPersonalTag[]
+
+  @@unique([userId, shortcode])
+  @@index([userId, status])
+  @@index([userId, categoryId])
+  @@index([userId, watched])
+  @@index([userId, createdAt])
+  @@index([userId, watchedAt])
+}
+
+model PersonalTag {
+  id        String   @id @default(cuid())
+  userId    String
+  name      String
+  color     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user  User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  reels ReelPersonalTag[]
+
+  @@unique([userId, name])
+  @@index([userId])
+}
+
+model ReelPersonalTag {
+  id            String   @id @default(cuid())
+  reelId        String
+  personalTagId String
+  createdAt     DateTime @default(now())
+
+  reel        Reel        @relation(fields: [reelId], references: [id], onDelete: Cascade)
+  personalTag PersonalTag @relation(fields: [personalTagId], references: [id], onDelete: Cascade)
+
+  @@unique([reelId, personalTagId])
+  @@index([personalTagId])
+}

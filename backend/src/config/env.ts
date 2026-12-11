@@ -1,0 +1,43 @@
+import dotenv from "dotenv";
+import { z } from "zod";
+
+dotenv.config();
+
+const envSchema = z.object({
+  DATABASE_URL: z.string().min(1).default("postgresql://postgres:postgres@localhost:5432/nexus"),
+  DIRECT_URL: z.string().optional(),
+  PORT: z.coerce.number().int().positive().default(5000),
+  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  FRONTEND_URL: z.string().url().default("http://localhost:3000"),
+  SESSION_SECRET: z
+    .string()
+    .min(16)
+    .default("dev-only-insecure-session-secret-change-in-production"),
+  GOOGLE_CLIENT_ID: z.string().optional().default(""),
+  GOOGLE_CLIENT_SECRET: z.string().optional().default(""),
+  GOOGLE_CALLBACK_URL: z
+    .string()
+    .optional()
+    .default("http://localhost:5000/api/auth/google/callback"),
+  OPENAI_API_KEY: z.string().optional().default(""),
+  OPENAI_MODEL: z.string().min(1).default("gpt-4o-mini"),
+  EMAIL_PROVIDER_API_KEY: z.string().optional().default(""),
+  EMAIL_FROM: z.string().optional().default("NEXUS <noreply@nexus.local>"),
+  INSTAGRAM_OEMBED_ACCESS_TOKEN: z.string().optional().default(""),
+});
+
+const parsed = envSchema.safeParse(process.env);
+
+if (!parsed.success) {
+  console.error("Invalid environment variables:", parsed.error.flatten().fieldErrors);
+  throw new Error("Environment validation failed");
+}
+
+export const env = parsed.data;
+
+export const features = {
+  googleOAuth: Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET),
+  openAI: Boolean(env.OPENAI_API_KEY),
+  email: Boolean(env.EMAIL_PROVIDER_API_KEY),
+  instagramOEmbed: Boolean(env.INSTAGRAM_OEMBED_ACCESS_TOKEN),
+};
