@@ -39,6 +39,13 @@ export function hashScopedCode(code: string, userId: string, purpose: "password_
 }
 
 export function timingSafeEqualHex(a: string, b: string): boolean {
+  const hexRegex = /^[0-9a-fA-F]+$/;
+  if (a.length === 0 || a.length !== b.length || a.length % 2 !== 0) {
+    return false;
+  }
+  if (!hexRegex.test(a) || !hexRegex.test(b)) {
+    return false;
+  }
   const bufA = Buffer.from(a, "hex");
   const bufB = Buffer.from(b, "hex");
   if (bufA.length !== bufB.length) {
