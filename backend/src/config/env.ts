@@ -19,8 +19,8 @@ const envSchema = z.object({
     .string()
     .optional()
     .default("http://localhost:5000/api/auth/google/callback"),
-  OPENAI_API_KEY: z.string().optional().default(""),
-  OPENAI_MODEL: z.string().min(1).default("gpt-4o-mini"),
+  GEMINI_API_KEY: z.string().optional().default(""),
+  GEMINI_MODEL: z.string().optional().default(""),
   EMAIL_PROVIDER_API_KEY: z.string().optional().default(""),
   EMAIL_FROM: z.string().optional().default("NEXUS <noreply@nexus.local>"),
   INSTAGRAM_OEMBED_ACCESS_TOKEN: z.string().optional().default(""),
@@ -35,9 +35,16 @@ if (!parsed.success) {
 
 export const env = parsed.data;
 
+if (
+  env.NODE_ENV === "production" &&
+  env.SESSION_SECRET === "dev-only-insecure-session-secret-change-in-production"
+) {
+  throw new Error("SESSION_SECRET must be set to a secure random value in production.");
+}
+
 export const features = {
   googleOAuth: Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET),
-  openAI: Boolean(env.OPENAI_API_KEY),
+  gemini: Boolean(env.GEMINI_API_KEY && env.GEMINI_MODEL),
   email: Boolean(env.EMAIL_PROVIDER_API_KEY),
   instagramOEmbed: Boolean(env.INSTAGRAM_OEMBED_ACCESS_TOKEN),
 };

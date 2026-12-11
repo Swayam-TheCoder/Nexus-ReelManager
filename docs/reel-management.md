@@ -20,7 +20,7 @@ flowchart TD
     H --> I["Fetch Official oEmbed (if configured)"]
     I --> J{"Sufficient Context?"}
     J -- No --> K["Update status = NEEDS_INPUT"]
-    J -- Yes --> L["Run OpenAI Structured Analysis -> PENDING_REVIEW"]
+    J -- Yes --> L["Run Gemini Structured Analysis -> PENDING_REVIEW"]
 ```
 
 ## 4. Frontend Implementation

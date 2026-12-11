@@ -47,7 +47,7 @@ All mutating requests (`POST`, `PATCH`, `PUT`, `DELETE`) require the `nexus_csrf
 | Method | Endpoint | Auth | Description |
 | --- | --- | --- | --- |
 | GET | `/api/review` | Required | Lists `PENDING_REVIEW`, `NEEDS_INPUT`, `PROCESSING`, `FAILED` Reels |
-| POST | `/api/ai/analyze` | Required | Updates accessible context & runs OpenAI structured analysis |
+| POST | `/api/ai/analyze` | Required | Updates accessible context & runs Gemini structured analysis |
 | POST | `/api/ai/retry/:reelId` | Required | Retries AI analysis using stored context |
 
 ## Categories (`/api/categories`)

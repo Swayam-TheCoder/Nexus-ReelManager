@@ -1,10 +1,10 @@
-# AI Integration
+# AI Integration (Google Gemini)
 
 ## 1. What It Does
-Uses the official OpenAI SDK with structured JSON schema outputs (`Zod`-validated) to generate Reel titles, short descriptions, summaries, key takeaways, and category suggestions strictly from accessible context.
+Uses the official Google GenAI SDK (`@google/genai`) through Google AI Studio's free tier with structured JSON schema outputs (`Zod`-validated) to generate Reel titles, short descriptions, summaries, key takeaways, and category suggestions strictly from accessible context.
 
 ## 2. Why It Exists
-Transforms raw captions, transcripts, and notes into structured learning material while guaranteeing honesty and user control.
+Transforms raw captions, transcripts, and notes into structured learning material at zero paid API cost (using Google AI Studio free tier) while guaranteeing honesty and user control.
 
 ## 3. AI Processing Diagram
 
@@ -13,11 +13,11 @@ flowchart TD
     A["Context Sources (oEmbed / Caption / Transcript / Notes)"] --> B["buildAccessibleContextText()"]
     B --> C{"Length >= 15 chars?"}
     C -- No --> D["Mark NEEDS_INPUT (Do Not Fabricate)"]
-    C -- Yes --> E["OpenAI Chat Completions (JSON Schema, Configurable OPENAI_MODEL)"]
+    C -- Yes --> E["Google Gemini generateContent (JSON responseSchema, Configurable GEMINI_MODEL)"]
     E --> F["aiReelMetadataSchema.parse() (No Tags Field!)"]
     F --> G{"Valid Schema?"}
     G -- Yes --> H["Save Suggestions + Status = PENDING_REVIEW"]
-    G -- No / API Error --> I["Save aiError + Status = FAILED (Retryable)"]
+    G -- No / API Error --> I["mapGeminiError() -> Save aiError + Status = FAILED (Retryable)"]
 ```
 
 ## 4. Frontend Implementation
@@ -25,8 +25,10 @@ flowchart TD
 
 ## 5. Backend Implementation
 - `backend/src/modules/ai/ai.service.ts`:
-  - Uses `OpenAI` SDK (`env.OPENAI_API_KEY`, `env.OPENAI_MODEL`, default `gpt-4o-mini`).
+  - `GeminiAnalysisProvider` uses `GoogleGenAI` from `@google/genai`, reading `env.GEMINI_API_KEY` and `env.GEMINI_MODEL` (neither is ever hardcoded).
+  - Requests structured JSON via `config.responseMimeType = "application/json"` and `config.responseSchema` (`Type.OBJECT`).
   - `aiReelMetadataSchema` strictly enforces `title`, `description`, `aiSummary`, `keyTakeaways`, `suggestedCategoryName` with `.strict()` so extra keys (such as `tags`) are rejected.
+  - `mapGeminiError()` maps quota/rate-limit (`429` -> `AI_RATE_LIMITED`), invalid API key (`401`/`403` -> `AI_INVALID_API_KEY`), unsupported model (`404` -> `AI_MODEL_NOT_FOUND`), and network failures (`AI_NETWORK_ERROR`) cleanly without leaking secrets.
   - Exposes `setAIAnalysisProvider` for modular provider swapping and deterministic testing.
 - `backend/src/modules/ai/ai.workflow.ts`: `runAIAnalysisForReel()`.
 
@@ -38,14 +40,17 @@ flowchart TD
 - `POST /api/ai/retry/:reelId`
 
 ## 8. Business Logic
-- **No Tags**: System prompt and JSON schema forbid AI from generating or suggesting tags.
-- **No Hallucination**: If accessible text is under 15 characters, AI is not called and the Reel becomes `NEEDS_INPUT`.
+- **No Tags**: `systemInstruction` and `responseSchema` forbid Gemini from generating or suggesting tags.
+- **No Hallucination**: If accessible text is under 15 characters, Gemini is not called and the Reel becomes `NEEDS_INPUT`.
+- **No Auto-Approval**: Generated metadata transitions the Reel to `PENDING_REVIEW` until the user explicitly approves it.
 
 ## 9. Error Handling
-- Missing `OPENAI_API_KEY` throws `503 AI_NOT_CONFIGURED` cleanly caught by `runAIAnalysisForReel` and recorded in `aiError` with `status = FAILED`.
+- Missing `GEMINI_API_KEY` or `GEMINI_MODEL` throws `503 AI_NOT_CONFIGURED` / `AI_MODEL_NOT_CONFIGURED`, caught by `runAIAnalysisForReel` and recorded in `aiError` with `status = FAILED`.
+- Quota/rate-limit errors (`429`) and network failures preserve the saved Reel and allow one-click **Retry AI** in `/review`.
 
 ## 10. Security Considerations
-- Strict `.strict()` Zod parsing prevents malformed or unexpected AI JSON payloads from reaching PostgreSQL.
+- `GEMINI_API_KEY` resides exclusively in `backend/.env` and is never exposed to frontend code or error responses.
+- Strict `.strict()` Zod parsing prevents malformed or unexpected Gemini JSON payloads from reaching PostgreSQL.
 
 ## 11. Example
-If OpenAI suggests `"Productivity & Discipline"`, NEXUS matches it case-insensitively against the user's `Category` table and pre-selects it in the Review Queue.
+If Gemini suggests `"Productivity & Discipline"`, NEXUS matches it case-insensitively against the user's `Category` table and pre-selects it in the Review Queue.

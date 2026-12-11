@@ -16,7 +16,6 @@ import { personalTagsRouter } from "./modules/personal-tags/personalTags.routes"
 import { reelsRouter } from "./modules/reels/reels.routes";
 import { reviewRouter } from "./modules/reels/review.routes";
 import { NotFoundError } from "./utils/errors";
-import { configDotenv } from "dotenv";
 
 export function createApp() {
   const app = express();
@@ -53,7 +52,7 @@ export function createApp() {
         service: "nexus-backend",
         features: {
           googleOAuth: features.googleOAuth,
-          openAI: features.openAI,
+          gemini: features.gemini,
           email: features.email,
           instagramOEmbed: features.instagramOEmbed,
         },

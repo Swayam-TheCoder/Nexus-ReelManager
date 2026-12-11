@@ -9,7 +9,7 @@ NEXUS is a full-stack personal knowledge management platform for organizing, und
 ## Core Principles
 
 - **Zero Video Storage**: Stores only normalized Instagram Reel URLs, shortcodes, and learning metadata — never downloads or stores video files.
-- **Honest AI Assistance**: Uses the official OpenAI SDK with structured JSON outputs (`Zod`-validated) to draft titles, descriptions, summaries, key takeaways, and category suggestions strictly from accessible context. Marks Reels `NEEDS_INPUT` rather than fabricating unseen video content.
+- **Honest AI Assistance**: Uses the official Google Gemini SDK (`@google/genai`) via Google AI Studio with structured JSON outputs (`Zod`-validated) to draft titles, descriptions, summaries, key takeaways, and category suggestions strictly from accessible context. Marks Reels `NEEDS_INPUT` rather than fabricating unseen video content.
 - **Human-in-the-Loop Approval**: AI never auto-publishes. Users edit and explicitly approve every Reel before it enters the permanent library.
 - **100% Personal Tags**: Tags are created, renamed, assigned, and managed exclusively by the user — never generated or assigned by AI.
 - **Focus Mode**: Renders a single selected Reel inside Instagram's official embed mechanism alongside summary, key takeaways, and personal notes — no feed, no autoplay queue, no infinite scroll.
@@ -21,7 +21,7 @@ NEXUS is a full-stack personal knowledge management platform for organizing, und
 | Layer | Technologies |
 | --- | --- |
 | **Frontend** | Next.js 15 (App Router), React 19, TypeScript, Tailwind CSS, Lucide Icons, React Hook Form, Zod, `next-themes` |
-| **Backend** | Node.js, Express.js, TypeScript, Zod, Argon2id, Passport.js (`passport-google-oauth20`), OpenAI SDK |
+| **Backend** | Node.js, Express.js, TypeScript, Zod, Argon2id, Passport.js (`passport-google-oauth20`), Google Gemini SDK (`@google/genai`) |
 | **Database** | PostgreSQL (Neon), Prisma ORM |
 | **Email** | Resend transactional email API (configurable via `EMAIL_PROVIDER_API_KEY`) |
 | **Testing** | Vitest + Supertest |
@@ -57,7 +57,7 @@ NEXUS is a full-stack personal knowledge management platform for organizing, und
 - Node.js 20+ (tested on v22.14.0)
 - A PostgreSQL / Neon database (`DATABASE_URL` and `DIRECT_URL`)
 - Optional external keys:
-  - `OPENAI_API_KEY` (for AI metadata generation)
+  - `GEMINI_API_KEY` & `GEMINI_MODEL` (for Google Gemini AI metadata generation via Google AI Studio)
   - `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` (for Google OAuth)
   - `EMAIL_PROVIDER_API_KEY` (Resend API key for verification & password reset emails)
 

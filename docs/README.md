@@ -15,7 +15,7 @@ Welcome to the NEXUS engineering documentation suite. Every document describes t
 | Session & CSRF Management | Complete | Complete | [session-management.md](session-management.md) |
 | Reel Management & Duplicate Detection | Complete | Complete | [reel-management.md](reel-management.md) |
 | Instagram Official Embed | Complete | Complete | [instagram-embed.md](instagram-embed.md) |
-| OpenAI Structured Metadata | Complete | Complete | [ai-integration.md](ai-integration.md) |
+| Gemini Structured Metadata | Complete | Complete | [ai-integration.md](ai-integration.md) |
 | Human-in-the-Loop AI Review | Complete | Complete | [ai-review-workflow.md](ai-review-workflow.md) |
 | Hierarchical Category Management | Complete | Complete | [category-management.md](category-management.md) |
 | Personal Tags (User-Controlled) | Complete | Complete | [personal-tags.md](personal-tags.md) |

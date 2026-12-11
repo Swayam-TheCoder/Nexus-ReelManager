@@ -102,7 +102,7 @@ describe("NEXUS End-to-End API Integration", () => {
     });
 
     setAIAnalysisProvider({
-      modelName: "gpt-4o-mini-test",
+      modelName: "gemini-test-model",
       async generateReelMetadata(input) {
         return {
           title: "Intentional Focus Systems",

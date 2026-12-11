@@ -1,5 +1,10 @@
+import { ApiError as GenAIApiError } from "@google/genai";
 import { describe, expect, it } from "vitest";
-import { aiReelMetadataSchema } from "../modules/ai/ai.service";
+import {
+  aiReelMetadataSchema,
+  GeminiAnalysisProvider,
+  mapGeminiError,
+} from "../modules/ai/ai.service";
 import { buildAccessibleContextText } from "../modules/ai/instagramMetadata.service";
 import {
   generateFourDigitCode,
@@ -106,5 +111,49 @@ describe("AI Output Schema & Context Sufficiency", () => {
     });
     expect(sufficient.hasSufficientContext).toBe(true);
     expect(sufficient.combinedText).toContain("deliberate practice");
+  });
+
+  it("requires GEMINI_API_KEY and GEMINI_MODEL without hardcoding defaults", async () => {
+    const noKeyProvider = new GeminiAnalysisProvider("", "gemini-2.5-flash");
+    await expect(
+      noKeyProvider.generateReelMetadata({
+        instagramUrl: "https://www.instagram.com/reel/AbCd12345/",
+        contextText: "Caption: Focus deeply on one problem at a time.",
+        availableCategories: ["Productivity & Discipline"],
+      })
+    ).rejects.toMatchObject({ code: "AI_NOT_CONFIGURED" });
+
+    const noModelProvider = new GeminiAnalysisProvider("fake-key-for-unit-test", "");
+    await expect(
+      noModelProvider.generateReelMetadata({
+        instagramUrl: "https://www.instagram.com/reel/AbCd12345/",
+        contextText: "Caption: Focus deeply on one problem at a time.",
+        availableCategories: ["Productivity & Discipline"],
+      })
+    ).rejects.toMatchObject({ code: "AI_MODEL_NOT_CONFIGURED" });
+  });
+
+  it("maps Gemini quota, rate limit, invalid API key, model not found, and network errors gracefully", () => {
+    const rateLimitErr = mapGeminiError(
+      new GenAIApiError({ status: 429, message: "RESOURCE_EXHAUSTED: quota exceeded" })
+    );
+    expect(rateLimitErr.statusCode).toBe(429);
+    expect(rateLimitErr.code).toBe("AI_RATE_LIMITED");
+
+    const invalidKeyErr = mapGeminiError(
+      new GenAIApiError({ status: 400, message: "API_KEY_INVALID: API key not valid." })
+    );
+    expect(invalidKeyErr.statusCode).toBe(503);
+    expect(invalidKeyErr.code).toBe("AI_INVALID_API_KEY");
+
+    const notFoundErr = mapGeminiError(
+      new GenAIApiError({ status: 404, message: "models/unknown is not found for api version" })
+    );
+    expect(notFoundErr.statusCode).toBe(503);
+    expect(notFoundErr.code).toBe("AI_MODEL_NOT_FOUND");
+
+    const networkErr = mapGeminiError(new TypeError("fetch failed: ECONNREFUSED"));
+    expect(networkErr.statusCode).toBe(503);
+    expect(networkErr.code).toBe("AI_NETWORK_ERROR");
   });
 });

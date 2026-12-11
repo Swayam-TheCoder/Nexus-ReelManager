@@ -1,7 +1,11 @@
-import OpenAI from "openai";
+import { ApiError as GenAIApiError, GoogleGenAI, Type } from "@google/genai";
 import { z } from "zod";
-import { env, features } from "../../config/env";
-import { ServiceUnavailableError } from "../../utils/errors";
+import { env } from "../../config/env";
+import {
+  AppError,
+  ServiceUnavailableError,
+  TooManyRequestsError,
+} from "../../utils/errors";
 
 /**
  * Strictly validated AI metadata output schema.
@@ -30,20 +34,107 @@ export interface AIAnalysisProvider {
   generateReelMetadata(input: AIAnalyzeInput): Promise<AIReelMetadataOutput>;
 }
 
-class OpenAIAnalysisProvider implements AIAnalysisProvider {
-  public readonly modelName: string;
-  private readonly client: OpenAI | null;
+/**
+ * Maps Google Gemini SDK / HTTP / network failures into safe, user-friendly
+ * NEXUS application errors without exposing API keys or raw internals.
+ */
+export function mapGeminiError(err: unknown): AppError {
+  if (err instanceof AppError) {
+    return err;
+  }
 
-  constructor() {
-    this.modelName = env.OPENAI_MODEL;
-    this.client = features.openAI ? new OpenAI({ apiKey: env.OPENAI_API_KEY }) : null;
+  const status =
+    err instanceof GenAIApiError
+      ? err.status
+      : typeof (err as { status?: unknown })?.status === "number"
+      ? (err as { status: number }).status
+      : undefined;
+
+  const message = err instanceof Error ? err.message : String(err);
+  const lower = message.toLowerCase();
+
+  if (
+    status === 429 ||
+    lower.includes("quota") ||
+    lower.includes("resource_exhausted") ||
+    lower.includes("rate limit") ||
+    lower.includes("too many requests")
+  ) {
+    return new TooManyRequestsError(
+      "Gemini API free-tier quota or rate limit was reached. Please wait a moment and retry.",
+      "AI_RATE_LIMITED"
+    );
+  }
+
+  if (
+    status === 401 ||
+    status === 403 ||
+    lower.includes("api_key_invalid") ||
+    lower.includes("api key not valid") ||
+    lower.includes("invalid api key") ||
+    lower.includes("permission_denied") ||
+    lower.includes("unauthenticated")
+  ) {
+    return new ServiceUnavailableError(
+      "Gemini API authentication failed. Please verify GEMINI_API_KEY in backend/.env.",
+      "AI_INVALID_API_KEY"
+    );
+  }
+
+  if (
+    status === 404 ||
+    lower.includes("model not found") ||
+    lower.includes("is not found for api version")
+  ) {
+    return new ServiceUnavailableError(
+      "The configured GEMINI_MODEL was not found or is unsupported. Please verify GEMINI_MODEL in backend/.env.",
+      "AI_MODEL_NOT_FOUND"
+    );
+  }
+
+  if (
+    lower.includes("fetch failed") ||
+    lower.includes("econnrefused") ||
+    lower.includes("enotfound") ||
+    lower.includes("etimedout") ||
+    lower.includes("network") ||
+    lower.includes("aborted")
+  ) {
+    return new ServiceUnavailableError(
+      "Unable to reach the Gemini API due to a network error. Please retry shortly.",
+      "AI_NETWORK_ERROR"
+    );
+  }
+
+  return new ServiceUnavailableError(
+    "Gemini AI metadata generation failed. Please review the Reel context or retry.",
+    "AI_PROVIDER_ERROR"
+  );
+}
+
+export class GeminiAnalysisProvider implements AIAnalysisProvider {
+  public readonly modelName: string;
+  private readonly apiKey: string;
+  private readonly client: GoogleGenAI | null;
+
+  constructor(apiKey = env.GEMINI_API_KEY, modelName = env.GEMINI_MODEL) {
+    this.apiKey = apiKey.trim();
+    this.modelName = modelName.trim();
+    this.client = this.apiKey ? new GoogleGenAI({ apiKey: this.apiKey }) : null;
   }
 
   async generateReelMetadata(input: AIAnalyzeInput): Promise<AIReelMetadataOutput> {
-    if (!this.client) {
+    if (!this.client || !this.apiKey) {
       throw new ServiceUnavailableError(
-        "OPENAI_API_KEY is not configured. Configure it in backend/.env to enable AI metadata generation.",
+        "GEMINI_API_KEY is not configured. Add it in backend/.env to enable Gemini AI metadata generation.",
         "AI_NOT_CONFIGURED"
+      );
+    }
+
+    if (!this.modelName) {
+      throw new ServiceUnavailableError(
+        "GEMINI_MODEL is not configured. Specify a Gemini model in backend/.env.",
+        "AI_MODEL_NOT_CONFIGURED"
       );
     }
 
@@ -52,7 +143,7 @@ class OpenAIAnalysisProvider implements AIAnalysisProvider {
         ? input.availableCategories.join(", ")
         : "Mind & Psychology, Knowledge & Learning, Technology & Career, Communication & Personality, Productivity & Discipline, Health & Fitness, Life Lessons & Philosophy";
 
-    const systemPrompt = [
+    const systemInstruction = [
       "You are NEXUS, a precise personal knowledge organization assistant.",
       "Your job is to structure accessible Instagram Reel text context (captions, descriptions, transcripts, user notes) into clean learning metadata.",
       "STRICT RULES:",
@@ -78,17 +169,16 @@ class OpenAIAnalysisProvider implements AIAnalysisProvider {
       "- suggestedCategoryName: best matching category name from the available list",
     ].join("\n");
 
-    const completion = await this.client.chat.completions.create({
-      model: this.modelName,
-      temperature: 0.2,
-      response_format: {
-        type: "json_schema",
-        json_schema: {
-          name: "nexus_reel_metadata",
-          strict: true,
-          schema: {
-            type: "object",
-            additionalProperties: false,
+    try {
+      const response = await this.client.models.generateContent({
+        model: this.modelName,
+        contents: userPrompt,
+        config: {
+          systemInstruction,
+          temperature: 0.2,
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
             required: [
               "title",
               "description",
@@ -97,42 +187,49 @@ class OpenAIAnalysisProvider implements AIAnalysisProvider {
               "suggestedCategoryName",
             ],
             properties: {
-              title: { type: "string" },
-              description: { type: "string" },
-              aiSummary: { type: "string" },
+              title: { type: Type.STRING },
+              description: { type: Type.STRING },
+              aiSummary: { type: Type.STRING },
               keyTakeaways: {
-                type: "array",
-                items: { type: "string" },
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
               },
-              suggestedCategoryName: { type: "string" },
+              suggestedCategoryName: { type: Type.STRING },
             },
           },
         },
-      },
-      messages: [
-        { role: "system", content: systemPrompt },
-        { role: "user", content: userPrompt },
-      ],
-    });
+      });
 
-    const rawContent = completion.choices[0]?.message?.content;
-    if (!rawContent) {
-      throw new Error("AI provider returned an empty response.");
+      const rawContent = response.text;
+      if (!rawContent) {
+        throw new ServiceUnavailableError(
+          "Gemini API returned an empty response.",
+          "AI_EMPTY_RESPONSE"
+        );
+      }
+
+      const parsedJson = JSON.parse(rawContent) as unknown;
+      return aiReelMetadataSchema.parse(parsedJson);
+    } catch (err) {
+      if (err instanceof z.ZodError || err instanceof SyntaxError) {
+        throw new ServiceUnavailableError(
+          "Gemini API returned malformed structured output that failed schema validation.",
+          "AI_INVALID_OUTPUT"
+        );
+      }
+      throw mapGeminiError(err);
     }
-
-    const parsedJson = JSON.parse(rawContent) as unknown;
-    return aiReelMetadataSchema.parse(parsedJson);
   }
 }
 
-let activeProvider: AIAnalysisProvider = new OpenAIAnalysisProvider();
+let activeProvider: AIAnalysisProvider = new GeminiAnalysisProvider();
 
 export function setAIAnalysisProvider(provider: AIAnalysisProvider): void {
   activeProvider = provider;
 }
 
 export function resetAIAnalysisProvider(): void {
-  activeProvider = new OpenAIAnalysisProvider();
+  activeProvider = new GeminiAnalysisProvider();
 }
 
 export async function analyzeReelContextWithAI(
