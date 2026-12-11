@@ -81,6 +81,11 @@ export interface Reel {
     parentId?: string | null;
   } | null;
   personalTags: PersonalTag[];
+  ingestionMeta?: {
+    sourceMethod: "official_oembed" | "official_embed" | "public_opengraph" | "unavailable";
+    captionAutoRetrieved: boolean;
+    limitationNote: string | null;
+  };
 }
 
 export interface DashboardData {

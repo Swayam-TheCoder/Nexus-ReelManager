@@ -7,7 +7,12 @@ import {
   mapGeminiError,
   redactSecrets,
 } from "../modules/ai/ai.service";
-import { buildAccessibleContextText } from "../modules/ai/instagramMetadata.service";
+import {
+  buildAccessibleContextText,
+  decodeHtmlEntities,
+  parseOfficialEmbedHtml,
+  parsePublicOpenGraphHtml,
+} from "../modules/ai/instagramMetadata.service";
 import {
   generateFourDigitCode,
   hashPassword,
@@ -113,6 +118,33 @@ describe("AI Output Schema & Context Sufficiency", () => {
     });
     expect(sufficient.hasSufficientContext).toBe(true);
     expect(sufficient.combinedText).toContain("deliberate practice");
+  });
+
+  it("extracts creator, caption, and thumbnail cleanly from official embed and OpenGraph HTML", () => {
+    const embedHtml = `
+      <span class="UsernameText">shahfahid.dev</span>
+      <div class="Caption">
+        <a class="CaptionUsername" href="https://www.instagram.com/shahfahid.dev/">shahfahid.dev</a><br /><br />
+        Can you solve LeetCode&#039;s Pancake Sorting problem? &#x1f95e;<br /><br />Learn sorting using flips!
+        <div class="CaptionComments">Comments</div>
+      </div>
+      <img class="EmbeddedMediaImage" src="https://scontent.cdninstagram.com/thumb.jpg?a=1&amp;b=2" />
+    `;
+    const parsedEmbed = parseOfficialEmbedHtml(embedHtml);
+    expect(parsedEmbed.authorName).toBe("shahfahid.dev");
+    expect(parsedEmbed.caption).toContain("Can you solve LeetCode's Pancake Sorting problem?");
+    expect(parsedEmbed.caption).toContain("Learn sorting using flips!");
+    expect(parsedEmbed.caption).not.toContain("Comments");
+    expect(parsedEmbed.thumbnailUrl).toBe("https://scontent.cdninstagram.com/thumb.jpg?a=1&b=2");
+
+    const ogHtml = `
+      <meta property="og:description" content='1,200 likes, 4 comments - creator on Dec 10: "Deep work beats shallow multitasking."' />
+      <meta property="og:image" content="https://scontent.cdninstagram.com/og.jpg?x=1&amp;y=2" />
+    `;
+    const parsedOg = parsePublicOpenGraphHtml(ogHtml);
+    expect(parsedOg.caption).toBe("Deep work beats shallow multitasking.");
+    expect(parsedOg.thumbnailUrl).toBe("https://scontent.cdninstagram.com/og.jpg?x=1&y=2");
+    expect(decodeHtmlEntities("A &amp; B &#039;C&#039;")).toBe("A & B 'C'");
   });
 
   it("requires GEMINI_API_KEY and GEMINI_MODEL without hardcoding defaults", async () => {

@@ -7,6 +7,10 @@ import {
   resetAIAnalysisProvider,
   setAIAnalysisProvider,
 } from "../modules/ai/ai.service";
+import {
+  resetInstagramMetadataFetcher,
+  setInstagramMetadataFetcher,
+} from "../modules/ai/instagramMetadata.service";
 import { authenticateWithGoogleProfile } from "../modules/auth/auth.service";
 import {
   EmailMessage,
@@ -116,11 +120,21 @@ describe("NEXUS End-to-End API Integration", () => {
         };
       },
     });
+
+    setInstagramMetadataFetcher(async () => ({
+      authorName: null,
+      thumbnailUrl: null,
+      caption: null,
+      sourceMethod: "unavailable",
+      accessible: false,
+      limitationNote: "Test stub: unavailable Reel metadata.",
+    }));
   });
 
   afterAll(async () => {
     resetEmailTransport();
     resetAIAnalysisProvider();
+    resetInstagramMetadataFetcher();
     await prisma.user.deleteMany({
       where: {
         email: {

@@ -25,8 +25,12 @@ flowchart TD
   - Polls for the injected iframe and transitions to a fallback card with "Open on Instagram" and "Retry Embed" if blocked by browser tracking protection or private/restricted Reel settings.
 
 ## 5. Backend Implementation
-- `backend/src/modules/ai/instagramMetadata.service.ts` optionally queries Meta's official `instagram_oembed` endpoint ONLY when `INSTAGRAM_OEMBED_ACCESS_TOKEN` is configured.
-- Never downloads videos, scrapes HTML, or extracts direct `.mp4` URLs.
+- `backend/src/modules/ai/instagramMetadata.service.ts` queries:
+  1. Meta's official `instagram_oembed` API when `INSTAGRAM_OEMBED_ACCESS_TOKEN` is configured.
+  2. Instagram's official public embed endpoint (`https://www.instagram.com/reel/<shortcode>/embed/captioned/`) to retrieve public caption, creator handle, and thumbnail URL.
+  3. Standard public OpenGraph tags (`og:description`, `og:image`) when available without login.
+- Never downloads video/audio binaries, never uses session cookies, never calls private APIs, and never extracts unauthorized direct `.mp4` URLs.
+- Audio streams and spoken transcripts are not exposed by Instagram's official embed or oEmbed APIs; users can optionally supplement Reels with transcript notes in `/add` or `/review`.
 
 ## 6. Database Interactions
 - Stores only `instagramUrl`, `shortcode`, and optional official oEmbed `thumbnailUrl` / `authorName`.

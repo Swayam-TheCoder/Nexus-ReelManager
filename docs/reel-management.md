@@ -29,7 +29,15 @@ flowchart TD
 
 ## 5. Backend Implementation
 - `backend/src/utils/instagram.ts`: `parseInstagramReelUrl()` normalizes `/reel/<id>`, `/reels/<id>`, `/p/<id>`, and `/<user>/reel/<id>` into `https://www.instagram.com/reel/<shortcode>/`.
+- `backend/src/modules/ai/instagramMetadata.service.ts`: `fetchLegitimateInstagramMetadata()` retrieves accessible metadata in priority order:
+  1. Official Meta Graph `instagram_oembed` API (if `INSTAGRAM_OEMBED_ACCESS_TOKEN` is set)
+  2. Instagram's official public embed page (`https://www.instagram.com/reel/<shortcode>/embed/captioned/`), extracting caption, creator handle, and thumbnail without cookies or video downloads
+  3. Public OpenGraph `<meta>` fallback (`og:description`, `og:image`) without bypassing login walls
 - `backend/src/modules/reels/reels.service.ts`: `createReel`, `listReels`, `getReelById`, `updateReel`, `deleteReel`, `getDashboardData`.
+
+### Supported Retrieval Capabilities vs. Limitations
+- **Retrievable automatically (public embeddable Reels)**: Caption, creator handle (`authorName`), and thumbnail URL (`thumbnailUrl`).
+- **Not retrievable via supported official mechanisms**: Spoken audio streams, video binaries, spoken transcripts/subtitles, and captions of private/login-gated/embed-disabled Reels. When caption/context is unavailable, the Reel transitions to `NEEDS_INPUT` with an explanation and optional manual fallback.
 
 ## 6. Database Interactions
 - Stores `Reel` rows in PostgreSQL with `@@unique([userId, shortcode])`.

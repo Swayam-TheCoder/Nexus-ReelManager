@@ -139,34 +139,43 @@ export async function createReel(
     },
   });
 
-  // 2. Fetch legitimately accessible metadata (never scrapes or downloads video)
-  const oEmbed = await fetchLegitimateInstagramMetadata(normalizedUrl);
-  const effectiveCaption = input.sourceCaption ?? oEmbed.oEmbedTitle ?? null;
+  // 2. Fetch legitimately accessible metadata (official oEmbed, official embed, public OpenGraph; never downloads video)
+  const fetchedMeta = await fetchLegitimateInstagramMetadata(normalizedUrl, shortcode);
+  const userProvidedCaption = input.sourceCaption?.trim() || null;
+  const effectiveCaption = userProvidedCaption ?? fetchedMeta.caption ?? null;
 
   const { combinedText, hasSufficientContext } = buildAccessibleContextText({
     sourceCaption: effectiveCaption,
     sourceDescription: input.sourceDescription,
     sourceTranscript: input.sourceTranscript,
     personalNotes: input.personalNotes,
-    oEmbedTitle: oEmbed.oEmbedTitle,
-    authorName: oEmbed.authorName,
+    oEmbedTitle: null,
+    authorName: fetchedMeta.authorName,
   });
 
   if (!hasSufficientContext || input.skipAI) {
     const needsInputReel = await prisma.reel.update({
       where: { id: createdReel.id },
       data: {
-        authorName: oEmbed.authorName,
-        thumbnailUrl: oEmbed.thumbnailUrl,
+        authorName: fetchedMeta.authorName,
+        thumbnailUrl: fetchedMeta.thumbnailUrl,
         sourceCaption: effectiveCaption,
         status: "NEEDS_INPUT",
         aiError: !hasSufficientContext
-          ? "Instagram Reel content could not be accessed automatically. Add a caption, description, or transcript so AI can organize it for your review."
+          ? fetchedMeta.limitationNote ??
+            "Instagram Reel content could not be accessed automatically. Add a caption, description, or transcript so AI can organize it for your review."
           : null,
       },
       include: reelInclude,
     });
-    return formatReel(needsInputReel);
+    return {
+      ...formatReel(needsInputReel),
+      ingestionMeta: {
+        sourceMethod: fetchedMeta.sourceMethod,
+        captionAutoRetrieved: Boolean(fetchedMeta.caption),
+        limitationNote: fetchedMeta.limitationNote,
+      },
+    };
   }
 
   // 3. Generate AI suggestions using structured JSON output
@@ -189,8 +198,8 @@ export async function createReel(
     const pendingReviewReel = await prisma.reel.update({
       where: { id: createdReel.id },
       data: {
-        authorName: oEmbed.authorName,
-        thumbnailUrl: oEmbed.thumbnailUrl,
+        authorName: fetchedMeta.authorName,
+        thumbnailUrl: fetchedMeta.thumbnailUrl,
         sourceCaption: effectiveCaption,
         title: result.title,
         description: result.description,
@@ -205,15 +214,22 @@ export async function createReel(
       include: reelInclude,
     });
 
-    return formatReel(pendingReviewReel);
+    return {
+      ...formatReel(pendingReviewReel),
+      ingestionMeta: {
+        sourceMethod: fetchedMeta.sourceMethod,
+        captionAutoRetrieved: Boolean(fetchedMeta.caption),
+        limitationNote: fetchedMeta.limitationNote,
+      },
+    };
   } catch (err) {
     const errorCategory = err instanceof AppError ? err.code : "AI_PROVIDER_ERROR";
     const message = err instanceof Error ? err.message : "AI analysis failed.";
     const fallbackReel = await prisma.reel.update({
       where: { id: createdReel.id },
       data: {
-        authorName: oEmbed.authorName,
-        thumbnailUrl: oEmbed.thumbnailUrl,
+        authorName: fetchedMeta.authorName,
+        thumbnailUrl: fetchedMeta.thumbnailUrl,
         sourceCaption: effectiveCaption,
         status: "FAILED",
         aiError: `[${errorCategory}] ${message}`.slice(0, 500),
@@ -221,7 +237,14 @@ export async function createReel(
       include: reelInclude,
     });
 
-    return formatReel(fallbackReel);
+    return {
+      ...formatReel(fallbackReel),
+      ingestionMeta: {
+        sourceMethod: fetchedMeta.sourceMethod,
+        captionAutoRetrieved: Boolean(fetchedMeta.caption),
+        limitationNote: fetchedMeta.limitationNote,
+      },
+    };
   }
 }
 
@@ -446,33 +469,33 @@ export async function approveReel(
       ? await assertPersonalTagsOwnership(userId, input.personalTagIds)
       : undefined;
 
-  const approved = await prisma.$transaction(async (tx) => {
-    if (validTagIds !== undefined) {
-      await tx.reelPersonalTag.deleteMany({ where: { reelId } });
-      if (validTagIds.length > 0) {
-        await tx.reelPersonalTag.createMany({
-          data: validTagIds.map((personalTagId) => ({ reelId, personalTagId })),
-          skipDuplicates: true,
-        });
-      }
-    }
-
-    return tx.reel.update({
-      where: { id: reelId },
-      data: {
-        title: input.title,
-        description: input.description ?? null,
-        aiSummary: input.aiSummary ?? null,
-        keyTakeaways: input.keyTakeaways,
-        categoryId: input.categoryId ?? null,
-        priority: input.priority,
-        personalNotes: input.personalNotes ?? null,
-        status: "APPROVED",
-        approvedAt: new Date(),
-        aiError: null,
-      },
-      include: reelInclude,
-    });
+  const approved = await prisma.reel.update({
+    where: { id: reelId },
+    data: {
+      title: input.title,
+      description: input.description ?? null,
+      aiSummary: input.aiSummary ?? null,
+      keyTakeaways: input.keyTakeaways,
+      categoryId: input.categoryId ?? null,
+      priority: input.priority,
+      personalNotes: input.personalNotes ?? null,
+      status: "APPROVED",
+      approvedAt: new Date(),
+      aiError: null,
+      ...(validTagIds !== undefined
+        ? {
+            personalTags: {
+              deleteMany: {},
+              ...(validTagIds.length > 0
+                ? {
+                    create: validTagIds.map((personalTagId) => ({ personalTagId })),
+                  }
+                : {}),
+            },
+          }
+        : {}),
+    },
+    include: reelInclude,
   });
 
   return formatReel(approved);

@@ -281,7 +281,7 @@ export default function ReviewQueuePage() {
                             </span>
                           )}
                         </div>
-                        <CardDescription className="flex items-center gap-2 font-mono text-xs">
+                        <CardDescription className="flex flex-wrap items-center gap-2 font-mono text-xs">
                           <a
                             href={reel.instagramUrl}
                             target="_blank"
@@ -291,6 +291,7 @@ export default function ReviewQueuePage() {
                             {reel.instagramUrl}
                             <ExternalLink className="h-3 w-3" />
                           </a>
+                          {reel.authorName && <span>• @{reel.authorName}</span>}
                         </CardDescription>
                       </div>
 

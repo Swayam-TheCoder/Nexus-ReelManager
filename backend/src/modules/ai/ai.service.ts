@@ -413,64 +413,88 @@ export class GeminiAnalysisProvider implements AIAnalysisProvider {
       "- suggestedCategoryName: best matching category name from the available list",
     ].join("\n");
 
-    try {
-      const response = await this.client.models.generateContent({
-        model: this.modelName,
-        contents: userPrompt,
-        config: {
-          systemInstruction,
-          temperature: 0.2,
-          responseMimeType: "application/json",
-          responseSchema: {
-            type: Type.OBJECT,
-            required: [
-              "title",
-              "description",
-              "aiSummary",
-              "keyTakeaways",
-              "suggestedCategoryName",
-            ],
-            properties: {
-              title: { type: Type.STRING },
-              description: { type: Type.STRING },
-              aiSummary: { type: Type.STRING },
-              keyTakeaways: {
-                type: Type.ARRAY,
-                items: { type: Type.STRING },
+    const maxAttempts = 3;
+    let lastError: unknown;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        const response = await this.client.models.generateContent({
+          model: this.modelName,
+          contents: userPrompt,
+          config: {
+            systemInstruction,
+            temperature: 0.2,
+            responseMimeType: "application/json",
+            responseSchema: {
+              type: Type.OBJECT,
+              required: [
+                "title",
+                "description",
+                "aiSummary",
+                "keyTakeaways",
+                "suggestedCategoryName",
+              ],
+              properties: {
+                title: { type: Type.STRING },
+                description: { type: Type.STRING },
+                aiSummary: { type: Type.STRING },
+                keyTakeaways: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
+                },
+                suggestedCategoryName: { type: Type.STRING },
               },
-              suggestedCategoryName: { type: Type.STRING },
             },
           },
-        },
-      });
-
-      const rawContent = response.text;
-      if (!rawContent) {
-        throw new ServiceUnavailableError(
-          "Gemini API returned an empty response.",
-          "AI_EMPTY_RESPONSE"
-        );
-      }
-
-      const parsedJson = JSON.parse(rawContent) as unknown;
-      return aiReelMetadataSchema.parse(parsedJson);
-    } catch (err) {
-      if (err instanceof z.ZodError || err instanceof SyntaxError) {
-        console.error("[NEXUS][GeminiAI] Output validation failed", {
-          model: this.modelName,
-          errorName: err.name,
-          message: err.message,
         });
-        throw new ServiceUnavailableError(
-          "Gemini API returned malformed structured output that failed schema validation.",
-          "AI_INVALID_OUTPUT"
-        );
-      }
 
-      const info = extractGeminiErrorInfo(err);
-      logGeminiError(info, this.modelName);
-      throw mapGeminiError(err);
+        const rawContent = response.text;
+        if (!rawContent) {
+          throw new ServiceUnavailableError(
+            "Gemini API returned an empty response.",
+            "AI_EMPTY_RESPONSE"
+          );
+        }
+
+        const parsedJson = JSON.parse(rawContent) as unknown;
+        return aiReelMetadataSchema.parse(parsedJson);
+      } catch (err) {
+        if (err instanceof z.ZodError || err instanceof SyntaxError) {
+          console.error("[NEXUS][GeminiAI] Output validation failed", {
+            model: this.modelName,
+            errorName: err.name,
+            message: err.message,
+          });
+          throw new ServiceUnavailableError(
+            "Gemini API returned malformed structured output that failed schema validation.",
+            "AI_INVALID_OUTPUT"
+          );
+        }
+
+        lastError = err;
+        const info = extractGeminiErrorInfo(err);
+        const mapped = mapGeminiError(err);
+
+        // Retry only on transient server unavailability (500/502/503/504)
+        if (mapped.code === "AI_TEMPORARY_UNAVAILABLE" && attempt < maxAttempts) {
+          console.warn(
+            `[NEXUS][GeminiAI] Transient error (attempt ${attempt}/${maxAttempts}), retrying...`,
+            {
+              model: this.modelName,
+              httpStatus: info.httpStatus ?? null,
+              geminiErrorCode: info.geminiErrorCode ?? null,
+            }
+          );
+          await new Promise((resolve) => setTimeout(resolve, attempt * 1200));
+          continue;
+        }
+
+        logGeminiError(info, this.modelName);
+        throw mapped;
+      }
     }
+
+    throw mapGeminiError(lastError);
   }
 }
 

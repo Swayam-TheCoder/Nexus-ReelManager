@@ -3,7 +3,16 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AlertCircle, ArrowRight, CheckCircle2, Info, Loader2, Sparkles } from "lucide-react";
+import {
+  AlertCircle,
+  ArrowRight,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Info,
+  Loader2,
+  Sparkles,
+} from "lucide-react";
 import { AppShell } from "@/components/layout/app-shell";
 import { PersonalTagPicker } from "@/components/reels/personal-tag-picker";
 import { Badge } from "@/components/ui/badge";
@@ -27,6 +36,7 @@ export default function AddReelPage() {
   const { toast } = useToast();
 
   const [instagramUrl, setInstagramUrl] = useState("");
+  const [showManualContext, setShowManualContext] = useState(false);
   const [sourceCaption, setSourceCaption] = useState("");
   const [sourceDescription, setSourceDescription] = useState("");
   const [sourceTranscript, setSourceTranscript] = useState("");
@@ -69,18 +79,24 @@ export default function AddReelPage() {
       });
 
       setCreatedReel(res.reel);
+      if (res.reel.sourceCaption && !sourceCaption) {
+        setSourceCaption(res.reel.sourceCaption);
+      }
 
       if (res.reel.status === "PENDING_REVIEW") {
         toast({
           type: "success",
-          title: "AI metadata generated",
-          description: "Review and approve the Reel before it enters your library.",
+          title: res.reel.ingestionMeta?.captionAutoRetrieved
+            ? "Caption fetched & AI draft ready"
+            : "AI metadata generated",
+          description: "Review and explicitly approve the Reel before adding it to your library.",
         });
       } else if (res.reel.status === "NEEDS_INPUT") {
         toast({
           type: "info",
-          title: "Additional context needed",
-          description: "Paste the Reel caption or transcript below to run AI analysis.",
+          title: "Manual context needed",
+          description:
+            "Instagram did not expose a caption for this Reel. Add optional context below.",
         });
       } else {
         toast({
@@ -138,17 +154,20 @@ export default function AddReelPage() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">Add Instagram Reel</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            NEXUS stores only the Reel URL and metadata — never video files. AI generates title,
-            summary, takeaways, and category suggestions strictly from accessible context.
+            Paste any Instagram Reel URL. NEXUS automatically retrieves accessible public captions,
+            creator info, and thumbnails via supported Instagram embed/oEmbed mechanisms and drafts
+            metadata with Gemini AI.
           </p>
         </div>
 
         <div className="flex items-start gap-3 rounded-xl border border-primary/20 bg-primary/5 p-4 text-xs leading-relaxed text-foreground">
           <Info className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
           <div>
-            <strong>Honest AI guarantee:</strong> An Instagram URL alone does not always expose
-            captions or audio. If Instagram metadata is unavailable, NEXUS marks the Reel as{" "}
-            <code className="font-mono">NEEDS_INPUT</code> rather than fabricating content.
+            <strong>What is retrieved automatically:</strong> Public captions, creator handle, and
+            thumbnail URLs are fetched automatically when exposed by Instagram&apos;s official embed
+            or oEmbed API. Spoken audio/video transcripts are not exposed by Instagram&apos;s
+            supported APIs—if a Reel is private or lacks a caption, NEXUS marks it{" "}
+            <code className="font-mono">NEEDS_INPUT</code> instead of guessing.
           </div>
         </div>
 
@@ -165,28 +184,53 @@ export default function AddReelPage() {
         {createdReel ? (
           <Card>
             <CardHeader>
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <CardTitle>Reel Captured</CardTitle>
-                <Badge
-                  variant={
-                    createdReel.status === "PENDING_REVIEW"
-                      ? "success"
-                      : createdReel.status === "NEEDS_INPUT"
-                      ? "warning"
-                      : "destructive"
-                  }
-                >
-                  {createdReel.status}
-                </Badge>
+                <div className="flex items-center gap-2">
+                  {createdReel.ingestionMeta?.captionAutoRetrieved && (
+                    <Badge variant="outline">
+                      Auto-retrieved ({createdReel.ingestionMeta.sourceMethod.replace("_", " ")})
+                    </Badge>
+                  )}
+                  <Badge
+                    variant={
+                      createdReel.status === "PENDING_REVIEW"
+                        ? "success"
+                        : createdReel.status === "NEEDS_INPUT"
+                        ? "warning"
+                        : "destructive"
+                    }
+                  >
+                    {createdReel.status}
+                  </Badge>
+                </div>
               </div>
               <CardDescription className="font-mono text-xs">
                 {createdReel.instagramUrl}
+                {createdReel.authorName ? ` • @${createdReel.authorName}` : ""}
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-5">
+              {createdReel.ingestionMeta?.limitationNote && (
+                <div className="rounded-lg border border-border bg-muted/40 p-3 text-xs text-muted-foreground">
+                  {createdReel.ingestionMeta.limitationNote}
+                </div>
+              )}
+
               {createdReel.aiError && (
                 <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-700 dark:text-amber-300">
                   {createdReel.aiError}
+                </div>
+              )}
+
+              {createdReel.sourceCaption && (
+                <div className="rounded-lg border border-border bg-muted/20 p-3 space-y-1">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    Retrieved Caption Context
+                  </span>
+                  <p className="whitespace-pre-line text-xs leading-relaxed text-foreground">
+                    {createdReel.sourceCaption}
+                  </p>
                 </div>
               )}
 
@@ -194,7 +238,7 @@ export default function AddReelPage() {
                 <div className="space-y-4">
                   <div className="flex items-center gap-2 text-sm font-medium text-emerald-600 dark:text-emerald-400">
                     <CheckCircle2 className="h-4 w-4" />
-                    AI metadata suggestions are ready for your review.
+                    Gemini AI metadata suggestions are ready for your review.
                   </div>
                   {createdReel.title && (
                     <div className="rounded-lg border border-border bg-muted/30 p-4 space-y-2">
@@ -233,7 +277,9 @@ export default function AddReelPage() {
               ) : (
                 <form onSubmit={handleSupplyContextAndAnalyze} className="space-y-4">
                   <p className="text-sm text-muted-foreground">
-                    Provide the Reel&apos;s caption, description, or transcript below so AI can summarize it accurately, or open the Review Queue to edit manually.
+                    Optionally provide or refine the Reel&apos;s caption, spoken transcript, or
+                    description below to run Gemini AI analysis, or edit manually in the Review
+                    Queue.
                   </p>
                   <div className="space-y-1.5">
                     <Label htmlFor="ctx-caption">Reel Caption</Label>
@@ -250,7 +296,7 @@ export default function AddReelPage() {
                       id="ctx-transcript"
                       value={sourceTranscript}
                       onChange={(e) => setSourceTranscript(e.target.value)}
-                      placeholder="Paste transcript or key spoken points..."
+                      placeholder="Paste spoken transcript or key takeaways from the audio..."
                     />
                   </div>
                   <div className="space-y-1.5">
@@ -286,9 +332,9 @@ export default function AddReelPage() {
         ) : (
           <Card>
             <CardHeader>
-              <CardTitle>Reel Details &amp; Context</CardTitle>
+              <CardTitle>Submit Instagram Reel URL</CardTitle>
               <CardDescription>
-                Paste the Instagram URL and any caption/transcript context you want AI to organize.
+                Paste a Reel URL to auto-fetch accessible metadata and draft insights for review.
               </CardDescription>
             </CardHeader>
             <CardContent>
@@ -337,47 +383,6 @@ export default function AddReelPage() {
                   </div>
                 </div>
 
-                <div className="space-y-1.5">
-                  <Label htmlFor="sourceCaption">Caption (Recommended if available)</Label>
-                  <Textarea
-                    id="sourceCaption"
-                    value={sourceCaption}
-                    onChange={(e) => setSourceCaption(e.target.value)}
-                    placeholder="Paste the Reel's Instagram caption..."
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <Label htmlFor="sourceTranscript">Transcript / Spoken Content</Label>
-                  <Textarea
-                    id="sourceTranscript"
-                    value={sourceTranscript}
-                    onChange={(e) => setSourceTranscript(e.target.value)}
-                    placeholder="Paste transcript or key spoken ideas..."
-                  />
-                </div>
-
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <div className="space-y-1.5">
-                    <Label htmlFor="sourceDescription">Context / Topic Description</Label>
-                    <Textarea
-                      id="sourceDescription"
-                      value={sourceDescription}
-                      onChange={(e) => setSourceDescription(e.target.value)}
-                      placeholder="Brief context about why you saved it..."
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="personalNotes">Personal Notes (Private)</Label>
-                    <Textarea
-                      id="personalNotes"
-                      value={personalNotes}
-                      onChange={(e) => setPersonalNotes(e.target.value)}
-                      placeholder="Your initial thoughts or action items..."
-                    />
-                  </div>
-                </div>
-
                 <div className="space-y-2 rounded-xl border border-border bg-muted/20 p-4">
                   <Label>Personal Tags (User-Created Only)</Label>
                   <PersonalTagPicker
@@ -388,13 +393,76 @@ export default function AddReelPage() {
                   />
                 </div>
 
+                {/* Optional Manual Context Toggle */}
+                <div className="rounded-xl border border-border">
+                  <button
+                    type="button"
+                    onClick={() => setShowManualContext((v) => !v)}
+                    className="flex w-full items-center justify-between px-4 py-3 text-left text-xs font-medium text-muted-foreground hover:text-foreground"
+                  >
+                    <span>
+                      Optional: Add manual caption, spoken transcript, or private notes
+                    </span>
+                    {showManualContext ? (
+                      <ChevronUp className="h-4 w-4" />
+                    ) : (
+                      <ChevronDown className="h-4 w-4" />
+                    )}
+                  </button>
+
+                  {showManualContext && (
+                    <div className="space-y-4 border-t border-border p-4">
+                      <div className="space-y-1.5">
+                        <Label htmlFor="sourceCaption">Caption Override (Optional)</Label>
+                        <Textarea
+                          id="sourceCaption"
+                          value={sourceCaption}
+                          onChange={(e) => setSourceCaption(e.target.value)}
+                          placeholder="Leave blank to auto-fetch public caption via official Instagram embed..."
+                        />
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <Label htmlFor="sourceTranscript">Spoken Transcript (Optional)</Label>
+                        <Textarea
+                          id="sourceTranscript"
+                          value={sourceTranscript}
+                          onChange={(e) => setSourceTranscript(e.target.value)}
+                          placeholder="Add spoken quotes or transcript if the audio isn't in the caption..."
+                        />
+                      </div>
+
+                      <div className="grid gap-4 sm:grid-cols-2">
+                        <div className="space-y-1.5">
+                          <Label htmlFor="sourceDescription">Context / Topic Description</Label>
+                          <Textarea
+                            id="sourceDescription"
+                            value={sourceDescription}
+                            onChange={(e) => setSourceDescription(e.target.value)}
+                            placeholder="Brief context about why you saved it..."
+                          />
+                        </div>
+                        <div className="space-y-1.5">
+                          <Label htmlFor="personalNotes">Personal Notes (Private)</Label>
+                          <Textarea
+                            id="personalNotes"
+                            value={personalNotes}
+                            onChange={(e) => setPersonalNotes(e.target.value)}
+                            placeholder="Your initial thoughts or action items..."
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
                 <Button type="submit" className="h-10 w-full" disabled={submitting}>
                   {submitting ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
                   ) : (
                     <Sparkles className="h-4 w-4" />
                   )}
-                  Save &amp; Run AI Organization
+                  Fetch Reel Context &amp; Analyze with AI
                 </Button>
               </form>
             </CardContent>

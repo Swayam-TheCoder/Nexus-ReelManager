@@ -2,7 +2,11 @@ import { z } from "zod";
 import { prisma } from "../../config/prisma";
 import { AppError, BadRequestError, NotFoundError } from "../../utils/errors";
 import { analyzeReelContextWithAI } from "./ai.service";
-import { buildAccessibleContextText } from "./instagramMetadata.service";
+import {
+  buildAccessibleContextText,
+  fetchLegitimateInstagramMetadata,
+  LegitimateInstagramMetadata,
+} from "./instagramMetadata.service";
 
 export const analyzeReelBodySchema = z.object({
   reelId: z.string().trim().min(1),
@@ -30,38 +34,73 @@ export async function runAIAnalysisForReel(
     throw new NotFoundError("Reel not found.");
   }
 
-  const nextCaption =
-    contextOverride?.sourceCaption !== undefined ? contextOverride.sourceCaption : reel.sourceCaption;
+  let nextCaption =
+    contextOverride?.sourceCaption !== undefined
+      ? contextOverride.sourceCaption?.trim() || null
+      : reel.sourceCaption;
   const nextDescription =
     contextOverride?.sourceDescription !== undefined
-      ? contextOverride.sourceDescription
+      ? contextOverride.sourceDescription?.trim() || null
       : reel.sourceDescription;
   const nextTranscript =
     contextOverride?.sourceTranscript !== undefined
-      ? contextOverride.sourceTranscript
+      ? contextOverride.sourceTranscript?.trim() || null
       : reel.sourceTranscript;
   const nextNotes =
-    contextOverride?.personalNotes !== undefined ? contextOverride.personalNotes : reel.personalNotes;
+    contextOverride?.personalNotes !== undefined
+      ? contextOverride.personalNotes?.trim() || null
+      : reel.personalNotes;
 
-  const { combinedText, hasSufficientContext } = buildAccessibleContextText({
+  let nextAuthorName = reel.authorName;
+  let nextThumbnailUrl = reel.thumbnailUrl;
+  let fetchedMeta: LegitimateInstagramMetadata | null = null;
+
+  let context = buildAccessibleContextText({
     sourceCaption: nextCaption,
     sourceDescription: nextDescription,
     sourceTranscript: nextTranscript,
     personalNotes: nextNotes,
     oEmbedTitle: null,
-    authorName: reel.authorName,
+    authorName: nextAuthorName,
   });
 
-  if (!hasSufficientContext) {
+  // If the stored/submitted context is insufficient (e.g. an older NEEDS_INPUT Reel or retry),
+  // automatically attempt legitimate Instagram embed/oEmbed retrieval before giving up.
+  if (!context.hasSufficientContext) {
+    fetchedMeta = await fetchLegitimateInstagramMetadata(reel.instagramUrl, reel.shortcode);
+    if (fetchedMeta.authorName && !nextAuthorName) {
+      nextAuthorName = fetchedMeta.authorName;
+    }
+    if (fetchedMeta.thumbnailUrl && !nextThumbnailUrl) {
+      nextThumbnailUrl = fetchedMeta.thumbnailUrl;
+    }
+    if (fetchedMeta.caption && (!nextCaption || fetchedMeta.caption.length > nextCaption.length)) {
+      nextCaption = fetchedMeta.caption;
+    }
+
+    context = buildAccessibleContextText({
+      sourceCaption: nextCaption,
+      sourceDescription: nextDescription,
+      sourceTranscript: nextTranscript,
+      personalNotes: nextNotes,
+      oEmbedTitle: null,
+      authorName: nextAuthorName,
+    });
+  }
+
+  if (!context.hasSufficientContext) {
     const updated = await prisma.reel.update({
       where: { id: reel.id },
       data: {
+        authorName: nextAuthorName,
+        thumbnailUrl: nextThumbnailUrl,
         sourceCaption: nextCaption,
         sourceDescription: nextDescription,
         sourceTranscript: nextTranscript,
         personalNotes: nextNotes,
         status: "NEEDS_INPUT",
         aiError:
+          fetchedMeta?.limitationNote ??
           "Instagram content could not be accessed automatically. Please provide a caption, description, or transcript to generate AI insights.",
       },
       include: {
@@ -69,12 +108,26 @@ export async function runAIAnalysisForReel(
         personalTags: { include: { personalTag: true } },
       },
     });
-    return updated;
+    return {
+      ...updated,
+      personalTags: updated.personalTags.map((pt) => pt.personalTag),
+      ...(fetchedMeta
+        ? {
+            ingestionMeta: {
+              sourceMethod: fetchedMeta.sourceMethod,
+              captionAutoRetrieved: Boolean(fetchedMeta.caption),
+              limitationNote: fetchedMeta.limitationNote,
+            },
+          }
+        : {}),
+    };
   }
 
   await prisma.reel.update({
     where: { id: reel.id },
     data: {
+      authorName: nextAuthorName,
+      thumbnailUrl: nextThumbnailUrl,
       sourceCaption: nextCaption,
       sourceDescription: nextDescription,
       sourceTranscript: nextTranscript,
@@ -92,7 +145,7 @@ export async function runAIAnalysisForReel(
   try {
     const { result, modelUsed } = await analyzeReelContextWithAI({
       instagramUrl: reel.instagramUrl,
-      contextText: combinedText,
+      contextText: context.combinedText,
       availableCategories: categories.map((c) => c.name),
     });
 
@@ -119,7 +172,19 @@ export async function runAIAnalysisForReel(
       },
     });
 
-    return updated;
+    return {
+      ...updated,
+      personalTags: updated.personalTags.map((pt) => pt.personalTag),
+      ...(fetchedMeta
+        ? {
+            ingestionMeta: {
+              sourceMethod: fetchedMeta.sourceMethod,
+              captionAutoRetrieved: Boolean(fetchedMeta.caption),
+              limitationNote: fetchedMeta.limitationNote,
+            },
+          }
+        : {}),
+    };
   } catch (err) {
     const errorCategory = err instanceof AppError ? err.code : "AI_PROVIDER_ERROR";
     const message =
@@ -141,6 +206,21 @@ export async function runAIAnalysisForReel(
       throw err;
     }
 
-    return Object.assign(failed, { errorCategory });
+    return Object.assign(
+      {
+        ...failed,
+        personalTags: failed.personalTags.map((pt) => pt.personalTag),
+        ...(fetchedMeta
+          ? {
+              ingestionMeta: {
+                sourceMethod: fetchedMeta.sourceMethod,
+                captionAutoRetrieved: Boolean(fetchedMeta.caption),
+                limitationNote: fetchedMeta.limitationNote,
+              },
+            }
+          : {}),
+      },
+      { errorCategory }
+    );
   }
 }
