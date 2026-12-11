@@ -2,8 +2,10 @@ import { ApiError as GenAIApiError } from "@google/genai";
 import { describe, expect, it } from "vitest";
 import {
   aiReelMetadataSchema,
+  extractGeminiErrorInfo,
   GeminiAnalysisProvider,
   mapGeminiError,
+  redactSecrets,
 } from "../modules/ai/ai.service";
 import { buildAccessibleContextText } from "../modules/ai/instagramMetadata.service";
 import {
@@ -133,24 +135,62 @@ describe("AI Output Schema & Context Sufficiency", () => {
     ).rejects.toMatchObject({ code: "AI_MODEL_NOT_CONFIGURED" });
   });
 
-  it("maps Gemini quota, rate limit, invalid API key, model not found, and network errors gracefully", () => {
-    const rateLimitErr = mapGeminiError(
+  it("extracts structured Gemini error info, redacts secrets, and distinguishes all error categories", () => {
+    const rawMsg =
+      '{"error":{"code":400,"message":"* GenerateContentRequest.model: unexpected model name format","status":"INVALID_ARGUMENT"}}';
+    const extracted = extractGeminiErrorInfo(
+      new GenAIApiError({ status: 400, message: rawMsg })
+    );
+    expect(extracted.errorName).toBe("ApiError");
+    expect(extracted.httpStatus).toBe(400);
+    expect(extracted.geminiErrorCode).toBe("INVALID_ARGUMENT");
+    expect(extracted.message).toContain("unexpected model name format");
+
+    expect(
+      redactSecrets("Request failed at https://example.com?key=AIzaSyDummyKeyValue1234567890")
+    ).not.toContain("AIzaSyDummyKeyValue1234567890");
+
+    const quotaErr = mapGeminiError(
       new GenAIApiError({ status: 429, message: "RESOURCE_EXHAUSTED: quota exceeded" })
+    );
+    expect(quotaErr.statusCode).toBe(429);
+    expect(quotaErr.code).toBe("AI_QUOTA_EXCEEDED");
+
+    const rateLimitErr = mapGeminiError(
+      new GenAIApiError({ status: 429, message: "Too many requests: rate limit per minute" })
     );
     expect(rateLimitErr.statusCode).toBe(429);
     expect(rateLimitErr.code).toBe("AI_RATE_LIMITED");
 
-    const invalidKeyErr = mapGeminiError(
-      new GenAIApiError({ status: 400, message: "API_KEY_INVALID: API key not valid." })
+    const authErr = mapGeminiError(
+      new GenAIApiError({ status: 403, message: "PERMISSION_DENIED: API key not valid." })
     );
-    expect(invalidKeyErr.statusCode).toBe(503);
-    expect(invalidKeyErr.code).toBe("AI_INVALID_API_KEY");
+    expect(authErr.statusCode).toBe(503);
+    expect(authErr.code).toBe("AI_AUTH_ERROR");
+
+    const modelFormatErr = mapGeminiError(
+      new GenAIApiError({ status: 400, message: rawMsg })
+    );
+    expect(modelFormatErr.statusCode).toBe(503);
+    expect(modelFormatErr.code).toBe("AI_MODEL_ERROR");
 
     const notFoundErr = mapGeminiError(
       new GenAIApiError({ status: 404, message: "models/unknown is not found for api version" })
     );
     expect(notFoundErr.statusCode).toBe(503);
-    expect(notFoundErr.code).toBe("AI_MODEL_NOT_FOUND");
+    expect(notFoundErr.code).toBe("AI_MODEL_ERROR");
+
+    const invalidReqErr = mapGeminiError(
+      new GenAIApiError({ status: 400, message: '{"error":{"code":400,"message":"Bad prompt payload","status":"INVALID_ARGUMENT"}}' })
+    );
+    expect(invalidReqErr.statusCode).toBe(503);
+    expect(invalidReqErr.code).toBe("AI_INVALID_REQUEST");
+
+    const tempErr = mapGeminiError(
+      new GenAIApiError({ status: 503, message: '{"error":{"code":503,"message":"The model is overloaded","status":"UNAVAILABLE"}}' })
+    );
+    expect(tempErr.statusCode).toBe(503);
+    expect(tempErr.code).toBe("AI_TEMPORARY_UNAVAILABLE");
 
     const networkErr = mapGeminiError(new TypeError("fetch failed: ECONNREFUSED"));
     expect(networkErr.statusCode).toBe(503);

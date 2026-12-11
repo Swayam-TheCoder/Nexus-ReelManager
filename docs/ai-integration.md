@@ -28,7 +28,8 @@ flowchart TD
   - `GeminiAnalysisProvider` uses `GoogleGenAI` from `@google/genai`, reading `env.GEMINI_API_KEY` and `env.GEMINI_MODEL` (neither is ever hardcoded).
   - Requests structured JSON via `config.responseMimeType = "application/json"` and `config.responseSchema` (`Type.OBJECT`).
   - `aiReelMetadataSchema` strictly enforces `title`, `description`, `aiSummary`, `keyTakeaways`, `suggestedCategoryName` with `.strict()` so extra keys (such as `tags`) are rejected.
-  - `mapGeminiError()` maps quota/rate-limit (`429` -> `AI_RATE_LIMITED`), invalid API key (`401`/`403` -> `AI_INVALID_API_KEY`), unsupported model (`404` -> `AI_MODEL_NOT_FOUND`), and network failures (`AI_NETWORK_ERROR`) cleanly without leaking secrets.
+  - `mapGeminiError()` maps authentication (`401`/`403` -> `AI_AUTH_ERROR`), model errors (`404` / model name format / unsupported -> `AI_MODEL_ERROR`), quota exhaustion (`429` -> `AI_QUOTA_EXCEEDED`), rate limits (`429` -> `AI_RATE_LIMITED`), invalid requests (`400` -> `AI_INVALID_REQUEST`), temporary server errors (`500`/`502`/`503`/`504` -> `AI_TEMPORARY_UNAVAILABLE`), and network failures (`AI_NETWORK_ERROR`) cleanly without leaking secrets.
+  - `extractGeminiErrorInfo()` and `logGeminiError()` log sanitized error metadata (`errorName`, `httpStatus`, `message`, `geminiErrorCode`, `details`) to the backend terminal with API keys redacted.
   - Exposes `setAIAnalysisProvider` for modular provider swapping and deterministic testing.
 - `backend/src/modules/ai/ai.workflow.ts`: `runAIAnalysisForReel()`.
 

@@ -200,6 +200,7 @@ export default function ReviewQueuePage() {
       toast({
         type: res.reel.status === "PENDING_REVIEW" ? "success" : "info",
         title: `Retry status: ${res.reel.status}`,
+        description: res.reel.aiError || undefined,
       });
     } catch (err) {
       toast({

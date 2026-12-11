@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { prisma } from "../../config/prisma";
-import { BadRequestError, NotFoundError } from "../../utils/errors";
+import { AppError, BadRequestError, NotFoundError } from "../../utils/errors";
 import { analyzeReelContextWithAI } from "./ai.service";
 import { buildAccessibleContextText } from "./instagramMetadata.service";
 
@@ -121,13 +121,15 @@ export async function runAIAnalysisForReel(
 
     return updated;
   } catch (err) {
+    const errorCategory = err instanceof AppError ? err.code : "AI_PROVIDER_ERROR";
     const message =
       err instanceof Error ? err.message : "AI metadata generation failed unexpectedly.";
+    const formattedAiError = `[${errorCategory}] ${message}`;
     const failed = await prisma.reel.update({
       where: { id: reel.id },
       data: {
         status: reel.status === "APPROVED" ? "APPROVED" : "FAILED",
-        aiError: message.slice(0, 500),
+        aiError: formattedAiError.slice(0, 500),
       },
       include: {
         category: true,
@@ -139,6 +141,6 @@ export async function runAIAnalysisForReel(
       throw err;
     }
 
-    return failed;
+    return Object.assign(failed, { errorCategory });
   }
 }

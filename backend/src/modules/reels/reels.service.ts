@@ -1,6 +1,6 @@
 import { Prisma, ReelPriority, ReelStatus } from "@prisma/client";
 import { prisma } from "../../config/prisma";
-import { ConflictError, ForbiddenError, NotFoundError } from "../../utils/errors";
+import { AppError, ConflictError, ForbiddenError, NotFoundError } from "../../utils/errors";
 import { parseInstagramReelUrl } from "../../utils/instagram";
 import { analyzeReelContextWithAI } from "../ai/ai.service";
 import {
@@ -207,6 +207,7 @@ export async function createReel(
 
     return formatReel(pendingReviewReel);
   } catch (err) {
+    const errorCategory = err instanceof AppError ? err.code : "AI_PROVIDER_ERROR";
     const message = err instanceof Error ? err.message : "AI analysis failed.";
     const fallbackReel = await prisma.reel.update({
       where: { id: createdReel.id },
@@ -215,7 +216,7 @@ export async function createReel(
         thumbnailUrl: oEmbed.thumbnailUrl,
         sourceCaption: effectiveCaption,
         status: "FAILED",
-        aiError: message.slice(0, 500),
+        aiError: `[${errorCategory}] ${message}`.slice(0, 500),
       },
       include: reelInclude,
     });
