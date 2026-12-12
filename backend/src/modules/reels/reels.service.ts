@@ -5,6 +5,7 @@ import { parseInstagramReelUrl } from "../../utils/instagram";
 import { analyzeReelContextWithAI } from "../ai/ai.service";
 import {
   buildAccessibleContextText,
+  checkOfficialEmbedPlayability,
   fetchLegitimateInstagramMetadata,
 } from "../ai/instagramMetadata.service";
 
@@ -356,6 +357,19 @@ export async function getReelById(userId: string, reelId: string) {
   }
 
   return formatReel(reel);
+}
+
+export async function getReelEmbedStatus(userId: string, reelId: string) {
+  const reel = await prisma.reel.findFirst({
+    where: { id: reelId, userId },
+    select: { id: true, shortcode: true },
+  });
+
+  if (!reel) {
+    throw new NotFoundError("Reel not found.");
+  }
+
+  return checkOfficialEmbedPlayability(reel.shortcode);
 }
 
 export async function updateReel(

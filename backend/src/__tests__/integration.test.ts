@@ -8,7 +8,9 @@ import {
   setAIAnalysisProvider,
 } from "../modules/ai/ai.service";
 import {
+  resetInstagramEmbedPlayabilityChecker,
   resetInstagramMetadataFetcher,
+  setInstagramEmbedPlayabilityChecker,
   setInstagramMetadataFetcher,
 } from "../modules/ai/instagramMetadata.service";
 import { authenticateWithGoogleProfile } from "../modules/auth/auth.service";
@@ -129,12 +131,23 @@ describe("NEXUS End-to-End API Integration", () => {
       accessible: false,
       limitationNote: "Test stub: unavailable Reel metadata.",
     }));
+
+    setInstagramEmbedPlayabilityChecker(async (shortcode) => ({
+      playableInline: shortcode !== "BlockedTest123",
+      status: shortcode === "BlockedTest123" ? "copyright_blocked" : "playable",
+      embedUrl: `https://www.instagram.com/reel/${shortcode}/embed/`,
+      reason:
+        shortcode === "BlockedTest123"
+          ? "Instagram disabled inline embedded playback for this Reel."
+          : null,
+    }));
   });
 
   afterAll(async () => {
     resetEmailTransport();
     resetAIAnalysisProvider();
     resetInstagramMetadataFetcher();
+    resetInstagramEmbedPlayabilityChecker();
     await prisma.user.deleteMany({
       where: {
         email: {
@@ -508,9 +521,19 @@ describe("NEXUS End-to-End API Integration", () => {
     expect(historyRes.body.data.progress.watchedCount).toBe(1);
     expect(historyRes.body.data.progress.completionRate).toBe(100);
 
-    // 8. IDOR isolation: User B cannot view User A's reel or assign User A's tag
+    // 8. Focus Mode official embed status check & IDOR isolation
+    const embedStatusRes = await clientA.get(`/api/reels/${reelAId}/embed-status`);
+    expect(embedStatusRes.status).toBe(200);
+    expect(embedStatusRes.body.data.embedStatus.playableInline).toBe(true);
+    expect(embedStatusRes.body.data.embedStatus.status).toBe("playable");
+    expect(embedStatusRes.body.data.embedStatus.embedUrl).toContain("/embed/");
+
+    // IDOR isolation: User B cannot view User A's reel, embed status, or assign User A's tag
     const bGetA = await clientB.get(`/api/reels/${reelAId}`);
     expect(bGetA.status).toBe(404);
+
+    const bEmbedStatusA = await clientB.get(`/api/reels/${reelAId}/embed-status`);
+    expect(bEmbedStatusA.status).toBe(404);
 
     const bReelCreate = await clientB.post("/api/reels", {
       instagramUrl: `https://www.instagram.com/reel/NexusTest${runId}/`,

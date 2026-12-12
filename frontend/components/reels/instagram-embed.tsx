@@ -1,97 +1,146 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
-import { ExternalLink, Film, RefreshCw } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import { AlertCircle, ExternalLink, Film, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
-
-declare global {
-  interface Window {
-    instgrm?: {
-      Embeds?: {
-        process: () => void;
-      };
-    };
-  }
-}
+import { reelsService } from "@/services/nexus.service";
 
 interface InstagramEmbedProps {
+  reelId?: string;
   instagramUrl: string;
   shortcode: string;
   title?: string | null;
 }
 
-export function InstagramEmbed({ instagramUrl, shortcode, title }: InstagramEmbedProps) {
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const [embedState, setEmbedState] = useState<"loading" | "ready" | "fallback">("loading");
+type EmbedViewState = "checking" | "loading_player" | "ready" | "fallback";
+
+export function InstagramEmbed({
+  reelId,
+  instagramUrl,
+  shortcode,
+  title,
+}: InstagramEmbedProps) {
+  const [embedState, setEmbedState] = useState<EmbedViewState>(
+    reelId ? "checking" : "loading_player"
+  );
+  const [embedUrl, setEmbedUrl] = useState<string>(
+    `https://www.instagram.com/reel/${shortcode}/embed/`
+  );
+  const [fallbackReason, setFallbackReason] = useState<string | null>(null);
+  const [iframeHeight, setIframeHeight] = useState<number>(660);
   const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     let active = true;
-    setEmbedState("loading");
+    const defaultEmbedUrl = `https://www.instagram.com/reel/${shortcode}/embed/`;
+    setEmbedUrl(defaultEmbedUrl);
+    setFallbackReason(null);
+    setIframeHeight(660);
 
-    const processEmbed = () => {
-      if (!active) return;
-      if (window.instgrm?.Embeds) {
-        window.instgrm.Embeds.process();
-      }
-    };
-
-    const existingScript = document.querySelector<HTMLScriptElement>(
-      'script[src="https://www.instagram.com/embed.js"]'
-    );
-
-    if (existingScript) {
-      processEmbed();
-    } else {
-      const script = document.createElement("script");
-      script.src = "https://www.instagram.com/embed.js";
-      script.async = true;
-      script.onload = processEmbed;
-      script.onerror = () => {
-        if (active) setEmbedState("fallback");
+    if (!reelId) {
+      setEmbedState("loading_player");
+      return () => {
+        active = false;
       };
-      document.body.appendChild(script);
     }
 
-    // Detect whether Instagram rendered an iframe inside the container within a reasonable window
-    const checkTimer = setInterval(() => {
-      if (!active || !containerRef.current) return;
-      const iframe = containerRef.current.querySelector("iframe");
-      if (iframe) {
-        setEmbedState("ready");
-        clearInterval(checkTimer);
-      }
-    }, 350);
+    setEmbedState("checking");
 
-    const timeoutTimer = setTimeout(() => {
-      if (!active || !containerRef.current) return;
-      const iframe = containerRef.current.querySelector("iframe");
-      if (!iframe) {
-        setEmbedState("fallback");
-      }
-      clearInterval(checkTimer);
-    }, 6500);
+    reelsService
+      .getEmbedStatus(reelId)
+      .then((res) => {
+        if (!active) return;
+        const status = res.embedStatus;
+        setEmbedUrl(status.embedUrl || defaultEmbedUrl);
+
+        if (!status.playableInline) {
+          setFallbackReason(
+            status.reason ||
+              "Inline playback is unavailable for this Reel on Instagram. Open it directly on Instagram to watch."
+          );
+          setEmbedState("fallback");
+          return;
+        }
+
+        setEmbedState("loading_player");
+      })
+      .catch(() => {
+        if (!active) return;
+        // If status precheck fails transiently, still attempt official iframe directly
+        setEmbedState("loading_player");
+      });
 
     return () => {
       active = false;
-      clearInterval(checkTimer);
-      clearTimeout(timeoutTimer);
     };
-  }, [instagramUrl, reloadKey]);
+  }, [reelId, shortcode, reloadKey]);
+
+  useEffect(() => {
+    if (embedState !== "loading_player") return;
+
+    const timer = window.setTimeout(() => {
+      setEmbedState((prev) => {
+        if (prev === "loading_player") {
+          setFallbackReason(
+            "Instagram's embedded player took too long to respond or was blocked by your browser."
+          );
+          return "fallback";
+        }
+        return prev;
+      });
+    }, 10000);
+
+    return () => window.clearTimeout(timer);
+  }, [embedState, reloadKey]);
+
+  useEffect(() => {
+    const handleMessage = (event: MessageEvent) => {
+      if (
+        typeof event.origin !== "string" ||
+        (!event.origin.endsWith(".instagram.com") &&
+          event.origin !== "https://www.instagram.com")
+      ) {
+        return;
+      }
+
+      if (typeof event.data !== "string") return;
+
+      try {
+        const parsed = JSON.parse(event.data) as {
+          type?: string;
+          details?: { height?: number };
+        };
+        if (
+          parsed?.type === "MEASURE" &&
+          typeof parsed.details?.height === "number" &&
+          parsed.details.height >= 400
+        ) {
+          setIframeHeight(Math.min(Math.max(Math.round(parsed.details.height), 480), 860));
+        }
+      } catch {
+        // Ignore unrelated postMessage payloads
+      }
+    };
+
+    window.addEventListener("message", handleMessage);
+    return () => window.removeEventListener("message", handleMessage);
+  }, []);
+
+  const showIframe = embedState === "loading_player" || embedState === "ready";
 
   return (
     <div className="flex flex-col items-center">
-      <div
-        key={reloadKey}
-        ref={containerRef}
-        className="relative flex min-h-[460px] w-full max-w-[420px] flex-col items-center justify-center overflow-hidden rounded-2xl border border-border bg-card p-3 shadow-sm"
-      >
-        {embedState === "loading" && (
-          <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-card/90 p-6 text-center">
+      <div className="relative flex min-h-[520px] w-full max-w-[400px] flex-col items-center justify-center overflow-hidden rounded-2xl border border-border bg-card shadow-sm">
+        {(embedState === "checking" || embedState === "loading_player") && (
+          <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-card/95 p-6 text-center">
             <div className="flex h-12 w-12 items-center justify-center rounded-full bg-primary/10 text-primary">
               <Film className="h-6 w-6 animate-pulse" />
             </div>
-            <p className="text-sm font-medium">Loading official Instagram embed…</p>
+            <p className="text-sm font-medium">
+              {embedState === "checking"
+                ? "Checking official Instagram embed…"
+                : "Loading interactive Instagram Reel player…"}
+            </p>
             <p className="text-xs text-muted-foreground">
               Only this selected Reel is loaded — no feed or autoplay queue.
             </p>
@@ -99,15 +148,18 @@ export function InstagramEmbed({ instagramUrl, shortcode, title }: InstagramEmbe
         )}
 
         {embedState === "fallback" ? (
-          <div className="flex flex-col items-center justify-center gap-4 p-6 text-center">
-            <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-primary/20 to-violet-500/20 text-primary">
-              <Film className="h-7 w-7" />
+          <div
+            data-testid="instagram-embed-fallback"
+            className="flex flex-col items-center justify-center gap-4 p-6 text-center"
+          >
+            <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-500/15 text-amber-600 dark:text-amber-400">
+              <AlertCircle className="h-7 w-7" />
             </div>
             <div className="space-y-1.5">
-              <h4 className="font-semibold">Official embed unavailable here</h4>
+              <h4 className="font-semibold">Inline playback unavailable</h4>
               <p className="max-w-xs text-xs leading-relaxed text-muted-foreground">
-                Instagram may restrict embedding for this Reel or browser privacy settings blocked{" "}
-                <code className="font-mono">instagram.com</code>.
+                {fallbackReason ||
+                  "Instagram restricted inline playback for this Reel (e.g., licensed audio, privacy settings, or browser embed blocking)."}
               </p>
             </div>
             <div className="flex flex-wrap items-center justify-center gap-2">
@@ -128,24 +180,25 @@ export function InstagramEmbed({ instagramUrl, shortcode, title }: InstagramEmbe
               </Button>
             </div>
           </div>
-        ) : (
-          <blockquote
-            className="instagram-media w-full"
-            data-instgrm-permalink={`${instagramUrl}?utm_source=ig_embed`}
-            data-instgrm-version="14"
-            style={{
-              background: "transparent",
-              border: 0,
-              margin: "0 auto",
-              maxWidth: "400px",
-              width: "100%",
+        ) : showIframe ? (
+          <iframe
+            key={`${shortcode}-${reloadKey}`}
+            src={embedUrl}
+            title={title || `Instagram Reel (${shortcode})`}
+            className="w-full border-0 bg-background"
+            style={{ height: `${iframeHeight}px` }}
+            allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+            allowFullScreen
+            referrerPolicy="strict-origin-when-cross-origin"
+            onLoad={() => setEmbedState("ready")}
+            onError={() => {
+              setFallbackReason(
+                "Instagram's official embedded player failed to load inside this browser frame."
+              );
+              setEmbedState("fallback");
             }}
-          >
-            <a href={instagramUrl} target="_blank" rel="noopener noreferrer">
-              {title || `Instagram Reel (${shortcode})`}
-            </a>
-          </blockquote>
-        )}
+          />
+        ) : null}
       </div>
 
       <div className="mt-3 flex items-center gap-3 text-xs text-muted-foreground">

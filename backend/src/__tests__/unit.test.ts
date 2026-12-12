@@ -11,6 +11,7 @@ import {
   buildAccessibleContextText,
   decodeHtmlEntities,
   parseOfficialEmbedHtml,
+  parseOfficialEmbedPlayability,
   parsePublicOpenGraphHtml,
 } from "../modules/ai/instagramMetadata.service";
 import {
@@ -227,5 +228,37 @@ describe("AI Output Schema & Context Sufficiency", () => {
     const networkErr = mapGeminiError(new TypeError("fetch failed: ECONNREFUSED"));
     expect(networkErr.statusCode).toBe(503);
     expect(networkErr.code).toBe("AI_NETWORK_ERROR");
+  });
+
+  it("classifies official Instagram embed HTML playability accurately", () => {
+    const playableHtml = `
+      <div class="Embed" data-media-type="GraphVideo">
+        <script>{"contextJSON":"{\\"copyright_blocked\\":false,\\"is_video\\":true}"}</script>
+      </div>
+    `;
+    const playable = parseOfficialEmbedPlayability(playableHtml, "Dgy0INHoLYP");
+    expect(playable.playableInline).toBe(true);
+    expect(playable.status).toBe("playable");
+    expect(playable.embedUrl).toBe("https://www.instagram.com/reel/Dgy0INHoLYP/embed/");
+    expect(playable.reason).toBeNull();
+
+    const copyrightBlockedHtml = `
+      <div class="Embed">
+        <a class="EmbeddedMedia" href="https://www.instagram.com/reel/DguqbA3znUc/">
+          <span class="WatchOnInstagram">Watch on Instagram</span>
+        </a>
+        <script>{"contextJSON":"{\\"copyright_blocked\\":true,\\"is_video\\":true}"}</script>
+      </div>
+    `;
+    const blocked = parseOfficialEmbedPlayability(copyrightBlockedHtml, "DguqbA3znUc");
+    expect(blocked.playableInline).toBe(false);
+    expect(blocked.status).toBe("copyright_blocked");
+    expect(blocked.reason).toContain("Open on Instagram");
+
+    const brokenHtml = `<div class="EmbedBrokenMedia"><script>{"PolarisEmbedSimple":{}}</script></div>`;
+    const unavailable = parseOfficialEmbedPlayability(brokenHtml, "Missing123");
+    expect(unavailable.playableInline).toBe(false);
+    expect(unavailable.status).toBe("unavailable");
+    expect(unavailable.reason).toBeTruthy();
   });
 });

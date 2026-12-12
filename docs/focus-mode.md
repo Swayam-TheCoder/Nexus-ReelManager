@@ -15,17 +15,18 @@ Watching a saved Reel inside Instagram's app exposes users to endless scrolling 
 ## 4. Frontend Implementation
 - `frontend/app/focus/[id]/page.tsx`:
   - Minimal top bar with **Back to Library**, **Mark as Watched**, **Open on Instagram**, and **ThemeToggle**.
-  - Left column: `InstagramEmbed` player.
+  - Left column: `InstagramEmbed` official inline iframe player + separate fallback handling.
   - Right column: Title, Category, Priority, AI Summary, Key Takeaways, `PersonalTagPicker`, and **Personal Notes** editor with Save button.
 
 ## 5. Backend Implementation
-- Powered by `GET /api/reels/:id`, `PATCH /api/reels/:id` (notes), `PATCH /api/reels/:id/watched`, `POST /api/reels/:id/personal-tags`, `DELETE /api/reels/:id/personal-tags/:tagId`, and `DELETE /api/reels/:id`.
+- Powered by `GET /api/reels/:id`, `GET /api/reels/:id/embed-status`, `PATCH /api/reels/:id` (notes), `PATCH /api/reels/:id/watched`, `POST /api/reels/:id/personal-tags`, `DELETE /api/reels/:id/personal-tags/:tagId`, and `DELETE /api/reels/:id`.
 
 ## 6. Database Interactions
 - Reads and updates `Reel.personalNotes`, `Reel.watched`, `Reel.watchedAt`, and `ReelPersonalTag`.
 
 ## 7. API Endpoints
 - `GET /api/reels/:id`
+- `GET /api/reels/:id/embed-status`
 - `PATCH /api/reels/:id`
 - `PATCH /api/reels/:id/watched`
 

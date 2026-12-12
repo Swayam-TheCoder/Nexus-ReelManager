@@ -6,6 +6,7 @@ import type {
   PaginationMeta,
   PersonalTag,
   Reel,
+  ReelEmbedStatus,
   ReelPriority,
   ReelStatus,
   UserProfile,
@@ -102,6 +103,8 @@ export const reelsService = {
     );
   },
   get: (id: string) => apiRequest<{ reel: Reel }>(`/api/reels/${id}`),
+  getEmbedStatus: (id: string) =>
+    apiRequest<{ embedStatus: ReelEmbedStatus }>(`/api/reels/${id}/embed-status`),
   create: (data: {
     instagramUrl: string;
     sourceCaption?: string | null;

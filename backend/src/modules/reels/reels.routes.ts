@@ -12,6 +12,7 @@ import {
   createReelHandler,
   deleteReelHandler,
   getDashboardHandler,
+  getReelEmbedStatusHandler,
   getReelHandler,
   listReelsHandler,
   rejectReelHandler,
@@ -32,6 +33,7 @@ reelsRouter.use(requireAuth);
 reelsRouter.get("/dashboard", getDashboardHandler);
 reelsRouter.post("/", validate({ body: createReelSchema }), createReelHandler);
 reelsRouter.get("/", validate({ query: listReelsQuerySchema }), listReelsHandler);
+reelsRouter.get("/:id/embed-status", getReelEmbedStatusHandler);
 reelsRouter.get("/:id", getReelHandler);
 reelsRouter.patch("/:id", validate({ body: updateReelSchema }), updateReelHandler);
 reelsRouter.delete("/:id", deleteReelHandler);

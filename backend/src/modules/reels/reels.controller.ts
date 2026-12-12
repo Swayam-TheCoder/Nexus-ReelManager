@@ -6,6 +6,7 @@ import {
   deleteReel,
   getDashboardData,
   getReelById,
+  getReelEmbedStatus,
   getReviewQueue,
   listReels,
   rejectReel,
@@ -59,6 +60,19 @@ export async function getReelHandler(
   try {
     const reel = await getReelById(req.authUser!.id, getRouteParam(req, "id"));
     res.json({ success: true, data: { reel } });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getReelEmbedStatusHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const embedStatus = await getReelEmbedStatus(req.authUser!.id, getRouteParam(req, "id"));
+    res.json({ success: true, data: { embedStatus } });
   } catch (err) {
     next(err);
   }

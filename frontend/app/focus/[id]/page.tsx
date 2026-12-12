@@ -210,6 +210,7 @@ export default function FocusModePage() {
               {/* Centered single-Reel Instagram Embed */}
               <div className="lg:col-span-5">
                 <InstagramEmbed
+                  reelId={reel.id}
                   instagramUrl={reel.instagramUrl}
                   shortcode={reel.shortcode}
                   title={reel.title}

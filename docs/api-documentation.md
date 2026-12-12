@@ -35,6 +35,7 @@ All mutating requests (`POST`, `PATCH`, `PUT`, `DELETE`) require the `nexus_csrf
 | POST | `/api/reels` | Required | Validates/normalizes URL, checks duplicates, runs oEmbed/AI |
 | GET | `/api/reels` | Required | Searches, filters, sorts, and paginates Reels (default `APPROVED`) |
 | GET | `/api/reels/:id` | Required | Fetches single Reel owned by user |
+| GET | `/api/reels/:id/embed-status` | Required | Checks official Instagram inline embed playability (`playable` \| `copyright_blocked` \| `unavailable`) |
 | PATCH | `/api/reels/:id` | Required | Updates Reel fields and personal notes |
 | DELETE | `/api/reels/:id` | Required | Permanently deletes Reel |
 | POST | `/api/reels/:id/approve` | Required | Approves edited metadata + tags into permanent library |

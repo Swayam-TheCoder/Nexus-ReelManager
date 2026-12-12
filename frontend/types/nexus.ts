@@ -122,3 +122,12 @@ export interface PaginationMeta {
   total: number;
   totalPages: number;
 }
+
+export type EmbedPlayabilityStatus = "playable" | "copyright_blocked" | "unavailable";
+
+export interface ReelEmbedStatus {
+  playableInline: boolean;
+  status: EmbedPlayabilityStatus;
+  embedUrl: string;
+  reason: string | null;
+}

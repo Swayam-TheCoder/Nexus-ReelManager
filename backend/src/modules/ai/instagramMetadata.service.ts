@@ -403,6 +403,129 @@ export function resetInstagramMetadataFetcher(): void {
   activeMetadataFetcher = defaultFetchLegitimateInstagramMetadata;
 }
 
+export type EmbedPlayabilityStatus = "playable" | "copyright_blocked" | "unavailable";
+
+export interface OfficialEmbedPlayability {
+  playableInline: boolean;
+  status: EmbedPlayabilityStatus;
+  embedUrl: string;
+  reason: string | null;
+}
+
+export function parseOfficialEmbedPlayability(
+  html: string,
+  shortcode: string
+): OfficialEmbedPlayability {
+  const embedUrl = `https://www.instagram.com/reel/${shortcode}/embed/`;
+  const copyrightMatch = html.match(/\\?"copyright_blocked\\?"\s*:\s*(true|false)/i);
+  const isVideoMatch = html.match(/\\?"is_video\\?"\s*:\s*(true|false)/i);
+  const hasWatchOnInstagramCard = html.includes("WatchOnInstagram");
+  const hasBrokenMarkup =
+    html.includes("EmbedBrokenMedia") ||
+    html.includes("PolarisErrorRoot") ||
+    html.includes("EmbedIsBroken");
+
+  if (copyrightMatch?.[1]?.toLowerCase() === "true" || hasWatchOnInstagramCard) {
+    return {
+      playableInline: false,
+      status: "copyright_blocked",
+      embedUrl,
+      reason:
+        "Instagram disabled inline embedded playback for this Reel (typically due to licensed audio or creator embed restrictions). Use Open on Instagram to watch it directly.",
+    };
+  }
+
+  if (hasBrokenMarkup) {
+    return {
+      playableInline: false,
+      status: "unavailable",
+      embedUrl,
+      reason:
+        "Instagram could not provide an inline embed for this Reel (it may be private, deleted, or login-restricted). Use Open on Instagram to check it directly.",
+    };
+  }
+
+  if (
+    copyrightMatch?.[1]?.toLowerCase() === "false" ||
+    isVideoMatch?.[1]?.toLowerCase() === "true" ||
+    html.includes("EmbeddedMedia")
+  ) {
+    return {
+      playableInline: true,
+      status: "playable",
+      embedUrl,
+      reason: null,
+    };
+  }
+
+  return {
+    playableInline: false,
+    status: "unavailable",
+    embedUrl,
+    reason:
+      "Instagram did not expose an inline video player for this Reel. Use Open on Instagram to watch it directly.",
+  };
+}
+
+export type EmbedPlayabilityChecker = (shortcode: string) => Promise<OfficialEmbedPlayability>;
+
+async function defaultCheckOfficialEmbedPlayability(
+  shortcode: string
+): Promise<OfficialEmbedPlayability> {
+  const embedUrl = `https://www.instagram.com/reel/${shortcode}/embed/`;
+
+  try {
+    const response = await fetch(embedUrl, {
+      method: "GET",
+      redirect: "manual",
+      headers: {
+        "User-Agent": EMBED_USER_AGENT,
+        Accept: "text/html,application/xhtml+xml",
+        "Accept-Language": "en-US,en;q=0.9",
+      },
+      signal: AbortSignal.timeout(6000),
+    });
+
+    if (response.status !== 200) {
+      return {
+        playableInline: false,
+        status: "unavailable",
+        embedUrl,
+        reason:
+          "Instagram restricted or could not load the official embed for this Reel. Use Open on Instagram to watch it directly.",
+      };
+    }
+
+    const html = await response.text();
+    return parseOfficialEmbedPlayability(html, shortcode);
+  } catch {
+    return {
+      playableInline: false,
+      status: "unavailable",
+      embedUrl,
+      reason:
+        "Could not verify inline embed availability with Instagram right now. You can retry or use Open on Instagram.",
+    };
+  }
+}
+
+let activeEmbedPlayabilityChecker: EmbedPlayabilityChecker =
+  defaultCheckOfficialEmbedPlayability;
+
+export function setInstagramEmbedPlayabilityChecker(checker: EmbedPlayabilityChecker): void {
+  activeEmbedPlayabilityChecker = checker;
+}
+
+export function resetInstagramEmbedPlayabilityChecker(): void {
+  activeEmbedPlayabilityChecker = defaultCheckOfficialEmbedPlayability;
+}
+
+export async function checkOfficialEmbedPlayability(
+  shortcode: string
+): Promise<OfficialEmbedPlayability> {
+  return activeEmbedPlayabilityChecker(shortcode);
+}
+
 export async function fetchLegitimateInstagramMetadata(
   normalizedUrl: string,
   shortcode?: string
