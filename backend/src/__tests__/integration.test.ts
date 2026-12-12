@@ -100,7 +100,18 @@ class BrowserLikeClient {
 }
 
 describe("NEXUS End-to-End API Integration", () => {
-  beforeAll(() => {
+  beforeAll(async () => {
+    // Wake Neon serverless compute if auto-suspended before running tests
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        await prisma.$queryRaw`SELECT 1`;
+        break;
+      } catch (err) {
+        if (attempt === 2) throw err;
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+      }
+    }
+
     setEmailTransport({
       async send(msg) {
         capturedEmails.push(msg);
@@ -218,13 +229,43 @@ describe("NEXUS End-to-End API Integration", () => {
     const meAfterLogout = await client.get("/api/auth/me");
     expect(meAfterLogout.status).toBe(401);
 
-    // Login with wrong password returns generic error
+    // Login with missing or invalid CSRF token is rejected with 403
+    const loginMissingCsrf = await request(app).post("/api/auth/login").send({
+      email: userAEmail,
+      password: "Password123",
+    });
+    expect(loginMissingCsrf.status).toBe(403);
+    expect(loginMissingCsrf.body.error.code).toBe("CSRF_TOKEN_MISSING");
+
+    const loginInvalidCsrf = await client.agent
+      .post("/api/auth/login")
+      .set("X-CSRF-Token", "invalid-token-value")
+      .send({
+        email: userAEmail,
+        password: "Password123",
+      });
+    expect(loginInvalidCsrf.status).toBe(403);
+    expect(loginInvalidCsrf.body.error.code).toBe("CSRF_TOKEN_INVALID");
+
+    // Login with wrong password returns generic 401 (after CSRF passes)
     const badLogin = await client.post("/api/auth/login", {
       email: userAEmail,
       password: "WrongPassword999",
     });
     expect(badLogin.status).toBe(401);
     expect(badLogin.body.error.message).toBe("Invalid email or password.");
+
+    // Login with valid credentials + valid CSRF sets session, rotates CSRF header, and persists session
+    const goodLogin = await client.post("/api/auth/login", {
+      email: userAEmail,
+      password: "Password123",
+    });
+    expect(goodLogin.status).toBe(200);
+    expect(goodLogin.headers["x-csrf-token"]).toBeTruthy();
+
+    const meAfterLogin = await client.get("/api/auth/me");
+    expect(meAfterLogin.status).toBe(200);
+    expect(meAfterLogin.body.data.user.email).toBe(userAEmail);
   });
 
   it("enforces 4-digit password reset security (expiry, 5 attempts, single-use, session revocation)", async () => {
@@ -551,5 +592,65 @@ describe("NEXUS End-to-End API Integration", () => {
     const rejectRes = await clientB.post(`/api/reels/${reelBId}/reject`);
     expect(rejectRes.status).toBe(200);
     expect(rejectRes.body.data.reel.status).toBe("REJECTED");
+  });
+
+  it("enforces strict CORS preflight, error-response CORS headers, and X-CSRF-Token exposure", async () => {
+    const allowedOrigin = "https://nexus-reel-manager.vercel.app";
+    const localOrigin = "http://localhost:3000";
+
+    // 1. OPTIONS preflight for allowed Vercel origin
+    const preflightVercel = await request(app)
+      .options("/api/auth/login")
+      .set("Origin", allowedOrigin)
+      .set("Access-Control-Request-Method", "POST")
+      .set("Access-Control-Request-Headers", "Content-Type, X-CSRF-Token");
+
+    expect(preflightVercel.status).toBe(204);
+    expect(preflightVercel.headers["access-control-allow-origin"]).toBe(allowedOrigin);
+    expect(preflightVercel.headers["access-control-allow-credentials"]).toBe("true");
+    expect(preflightVercel.headers["access-control-allow-headers"]).toContain("X-CSRF-Token");
+
+    // 2. OPTIONS preflight for localhost development origin
+    const preflightLocal = await request(app)
+      .options("/api/reels")
+      .set("Origin", localOrigin)
+      .set("Access-Control-Request-Method", "GET");
+
+    expect(preflightLocal.status).toBe(204);
+    expect(preflightLocal.headers["access-control-allow-origin"]).toBe(localOrigin);
+    expect(preflightLocal.headers["access-control-allow-credentials"]).toBe("true");
+
+    // 3. Disallowed origin is rejected cleanly without Access-Control-Allow-Origin: *
+    const blockedRes = await request(app)
+      .get("/api/health")
+      .set("Origin", "https://malicious.example.com");
+
+    expect(blockedRes.status).toBe(403);
+    expect(blockedRes.headers["access-control-allow-origin"]).toBeUndefined();
+    expect(blockedRes.body.error.code).toBe("CORS_ORIGIN_BLOCKED");
+
+    // 4. Error responses (401, 403, 404) still return CORS headers for allowed origins
+    const unauthRes = await request(app)
+      .get("/api/auth/me")
+      .set("Origin", allowedOrigin);
+    expect(unauthRes.status).toBe(401);
+    expect(unauthRes.headers["access-control-allow-origin"]).toBe(allowedOrigin);
+    expect(unauthRes.headers["access-control-allow-credentials"]).toBe("true");
+
+    const notFoundRes = await request(app)
+      .get("/api/nonexistent-endpoint")
+      .set("Origin", allowedOrigin);
+    expect(notFoundRes.status).toBe(404);
+    expect(notFoundRes.headers["access-control-allow-origin"]).toBe(allowedOrigin);
+    expect(notFoundRes.headers["access-control-allow-credentials"]).toBe("true");
+
+    // 5. CSRF endpoint exposes X-CSRF-Token header for cross-origin sync
+    const csrfRes = await request(app)
+      .get("/api/auth/csrf")
+      .set("Origin", allowedOrigin);
+    expect(csrfRes.status).toBe(200);
+    expect(csrfRes.headers["access-control-allow-origin"]).toBe(allowedOrigin);
+    expect(csrfRes.headers["access-control-expose-headers"]).toContain("X-CSRF-Token");
+    expect(csrfRes.headers["x-csrf-token"]).toBe(csrfRes.body.data.csrfToken);
   });
 });

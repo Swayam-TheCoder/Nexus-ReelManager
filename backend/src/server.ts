@@ -5,7 +5,7 @@ import { createApp } from "./app";
 const app = createApp();
 
 const server = app.listen(env.PORT, () => {
-  console.log(`NEXUS backend listening on http://localhost:${env.PORT}`);
+  console.log(`NEXUS backend listening on port ${env.PORT} (${env.NODE_ENV})`);
 });
 
 async function shutdown(signal: string) {

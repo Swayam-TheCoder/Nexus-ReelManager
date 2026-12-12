@@ -1,5 +1,8 @@
 import { ApiError as GenAIApiError } from "@google/genai";
+import { Request } from "express";
 import { describe, expect, it } from "vitest";
+import { getCrossSiteCookieOptions } from "../config/cookies";
+import { isAllowedOrigin } from "../config/cors";
 import {
   aiReelMetadataSchema,
   extractGeminiErrorInfo,
@@ -260,5 +263,50 @@ describe("AI Output Schema & Context Sufficiency", () => {
     expect(unavailable.playableInline).toBe(false);
     expect(unavailable.status).toBe("unavailable");
     expect(unavailable.reason).toBeTruthy();
+  });
+});
+
+describe("CORS & Cross-Site Cookie Helpers", () => {
+  it("allows configured production and development origins and rejects unknown origins", () => {
+    expect(isAllowedOrigin("https://nexus-reel-manager.vercel.app")).toBe(true);
+    expect(isAllowedOrigin("http://localhost:3000")).toBe(true);
+    expect(isAllowedOrigin("https://evil.example.com")).toBe(false);
+    expect(isAllowedOrigin("not-a-valid-origin")).toBe(false);
+  });
+
+  it("uses SameSite=Lax and Secure=false in test environment for Supertest HTTP compatibility", () => {
+    const mockHttpReq = { secure: false, headers: {} } as unknown as Request;
+    const opts = getCrossSiteCookieOptions(mockHttpReq, { httpOnly: true });
+    expect(opts.sameSite).toBe("lax");
+    expect(opts.secure).toBe(false);
+    expect(opts.httpOnly).toBe(true);
+    expect(opts.path).toBe("/");
+  });
+
+  it("uses SameSite=None and Secure=true for HTTPS forwarded requests or HTTPS cross-site origins", async () => {
+    const originalNodeEnv = process.env.NODE_ENV;
+    const { env } = await import("../config/env");
+    const prevEnv = env.NODE_ENV;
+    try {
+      (env as { NODE_ENV: string }).NODE_ENV = "development";
+      const httpsOriginReq = {
+        secure: false,
+        headers: { origin: "https://nexus-reel-manager.vercel.app" },
+      } as unknown as Request;
+      const mixedOpts = getCrossSiteCookieOptions(httpsOriginReq, { httpOnly: false });
+      expect(mixedOpts.sameSite).toBe("none");
+      expect(mixedOpts.secure).toBe(true);
+
+      const localOriginReq = {
+        secure: false,
+        headers: { origin: "http://localhost:3000" },
+      } as unknown as Request;
+      const localOpts = getCrossSiteCookieOptions(localOriginReq, { httpOnly: true });
+      expect(localOpts.sameSite).toBe("lax");
+      expect(localOpts.secure).toBe(false);
+    } finally {
+      (env as { NODE_ENV: string }).NODE_ENV = prevEnv;
+      process.env.NODE_ENV = originalNodeEnv;
+    }
   });
 });

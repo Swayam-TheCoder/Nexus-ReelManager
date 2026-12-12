@@ -57,8 +57,34 @@ export function errorHandler(
     }
   }
 
-  if (env.NODE_ENV !== "production" && env.NODE_ENV !== "test") {
-    console.error("Unhandled error:", err);
+  if (err instanceof Prisma.PrismaClientInitializationError) {
+    console.error("Database initialization/connection error:", err.message);
+    res.status(503).json({
+      success: false,
+      error: {
+        code: "DATABASE_UNAVAILABLE",
+        message: "Database connection is temporarily unavailable. Please retry.",
+      },
+    });
+    return;
+  }
+
+  if (err instanceof SyntaxError && "status" in err && (err as { status?: number }).status === 400) {
+    res.status(400).json({
+      success: false,
+      error: {
+        code: "INVALID_JSON",
+        message: "Malformed JSON request body.",
+      },
+    });
+    return;
+  }
+
+  if (env.NODE_ENV !== "test") {
+    console.error("Unhandled error:", err instanceof Error ? err.message : "Unknown error");
+    if (env.NODE_ENV !== "production") {
+      console.error(err);
+    }
   }
 
   res.status(500).json({

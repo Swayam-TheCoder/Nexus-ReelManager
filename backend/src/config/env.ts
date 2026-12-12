@@ -9,6 +9,7 @@ const envSchema = z.object({
   PORT: z.coerce.number().int().positive().default(5000),
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   FRONTEND_URL: z.string().url().default("http://localhost:3000"),
+  CORS_ALLOWED_ORIGINS: z.string().optional().default(""),
   SESSION_SECRET: z
     .string()
     .min(16)
@@ -48,3 +49,13 @@ export const features = {
   email: Boolean(env.EMAIL_PROVIDER_API_KEY),
   instagramOEmbed: Boolean(env.INSTAGRAM_OEMBED_ACCESS_TOKEN),
 };
+
+if (
+  env.NODE_ENV === "production" &&
+  features.googleOAuth &&
+  env.GOOGLE_CALLBACK_URL.includes("localhost")
+) {
+  console.warn(
+    "[NEXUS] Warning: NODE_ENV is production and Google OAuth is enabled, but GOOGLE_CALLBACK_URL still points to localhost."
+  );
+}

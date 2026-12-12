@@ -416,43 +416,45 @@ export async function resetPasswordWithToken(
   const newPasswordHash = await hashPassword(newPassword);
   const now = new Date();
 
-  await prisma.$transaction(async (tx) => {
-    // Enforce single-use atomically by checking usedAt: null in updateMany
-    const updatedAuth = await tx.passwordResetAuthorization.updateMany({
-      where: { id: authRecord.id, usedAt: null },
-      data: { usedAt: now },
-    });
+  await prisma.$transaction(
+    async (tx) => {
+      // Enforce single-use atomically by checking usedAt: null in updateMany
+      const updatedAuth = await tx.passwordResetAuthorization.updateMany({
+        where: { id: authRecord.id, usedAt: null },
+        data: { usedAt: now },
+      });
 
-    if (updatedAuth.count !== 1) {
-      throw new UnauthorizedError(
-        "Password reset authorization has already been used.",
-        "RESET_AUTHORIZATION_USED"
-      );
-    }
+      if (updatedAuth.count !== 1) {
+        throw new UnauthorizedError(
+          "Password reset authorization has already been used.",
+          "RESET_AUTHORIZATION_USED"
+        );
+      }
 
-    await tx.passwordResetCode.updateMany({
-      where: { userId: authRecord.userId, usedAt: null },
-      data: { usedAt: now },
-    });
-
-    await tx.passwordResetAuthorization.updateMany({
-      where: { userId: authRecord.userId, usedAt: null },
-      data: { usedAt: now },
-    });
-
-    await tx.user.update({
-      where: { id: authRecord.userId },
-      data: {
-        passwordHash: newPasswordHash,
-        emailVerifiedAt: authRecord.user.emailVerifiedAt ?? now,
-      },
-    });
-
-    // Revoke all existing sessions on password reset
-    await tx.session.deleteMany({
-      where: { userId: authRecord.userId },
-    });
-  });
+      await Promise.all([
+        tx.passwordResetCode.updateMany({
+          where: { userId: authRecord.userId, usedAt: null },
+          data: { usedAt: now },
+        }),
+        tx.passwordResetAuthorization.updateMany({
+          where: { userId: authRecord.userId, usedAt: null },
+          data: { usedAt: now },
+        }),
+        tx.user.update({
+          where: { id: authRecord.userId },
+          data: {
+            passwordHash: newPasswordHash,
+            emailVerifiedAt: authRecord.user.emailVerifiedAt ?? now,
+          },
+        }),
+        // Revoke all existing sessions on password reset
+        tx.session.deleteMany({
+          where: { userId: authRecord.userId },
+        }),
+      ]);
+    },
+    { maxWait: 10000, timeout: 20000 }
+  );
 
   await sendPasswordChangedNotificationEmail(authRecord.user.email, authRecord.user.name).catch(
     () => undefined

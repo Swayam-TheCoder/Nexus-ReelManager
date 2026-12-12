@@ -1,5 +1,13 @@
-export const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") || "http://localhost:5000";
+const ENV_API_URL = process.env.NEXT_PUBLIC_API_URL?.trim().replace(/\/+$/, "") || "";
+
+export const API_BASE_URL = ENV_API_URL || "http://localhost:5000";
+
+const DEFAULT_TIMEOUT_MS = 45_000;
+const RETRYABLE_CSRF_CODES = new Set([
+  "CSRF_TOKEN_MISSING",
+  "CSRF_TOKEN_INVALID",
+  "CSRF_TOKEN_MISMATCH",
+]);
 
 export class ApiError extends Error {
   public readonly status: number;
@@ -11,6 +19,19 @@ export class ApiError extends Error {
     this.status = status;
     this.code = code;
     this.details = details;
+  }
+}
+
+function assertValidApiBaseUrl(): void {
+  if (typeof window === "undefined") return;
+  const host = window.location.hostname;
+  const isLocalHost = host === "localhost" || host === "127.0.0.1";
+  if (!ENV_API_URL && !isLocalHost) {
+    throw new ApiError(
+      "API URL is not configured for production (missing NEXT_PUBLIC_API_URL).",
+      0,
+      "API_URL_NOT_CONFIGURED"
+    );
   }
 }
 
@@ -29,61 +50,155 @@ function readCookie(name: string): string | null {
 
 let cachedCsrfToken: string | null = null;
 
-async function ensureCsrfToken(): Promise<string> {
+function syncCsrfFromResponse(response: Response): void {
+  const headerToken = response.headers.get("X-CSRF-Token");
+  if (headerToken) {
+    cachedCsrfToken = headerToken;
+    return;
+  }
   const cookieToken = readCookie("nexus_csrf");
   if (cookieToken) {
     cachedCsrfToken = cookieToken;
-    return cookieToken;
   }
-  if (cachedCsrfToken) {
-    return cachedCsrfToken;
+}
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs = DEFAULT_TIMEOUT_MS
+): Promise<Response> {
+  const controller = new AbortController();
+  const externalSignal = init.signal;
+
+  if (externalSignal?.aborted) {
+    controller.abort(externalSignal.reason);
+  } else if (externalSignal) {
+    externalSignal.addEventListener("abort", () => controller.abort(externalSignal.reason), {
+      once: true,
+    });
   }
 
-  const res = await fetch(`${API_BASE_URL}/api/auth/csrf`, {
+  const timeoutId = globalThis.setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    return await fetch(url, {
+      ...init,
+      signal: controller.signal,
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") {
+      throw new ApiError(
+        "Request timed out while communicating with the NEXUS server.",
+        408,
+        "REQUEST_TIMEOUT"
+      );
+    }
+    throw new ApiError(
+      "Unable to reach the NEXUS API server. Check your connection or backend availability.",
+      0,
+      "NETWORK_ERROR"
+    );
+  } finally {
+    globalThis.clearTimeout(timeoutId);
+  }
+}
+
+async function ensureCsrfToken(forceRefresh = false): Promise<string> {
+  assertValidApiBaseUrl();
+
+  if (!forceRefresh) {
+    const cookieToken = readCookie("nexus_csrf");
+    if (cookieToken) {
+      cachedCsrfToken = cookieToken;
+      return cookieToken;
+    }
+    if (cachedCsrfToken) {
+      return cachedCsrfToken;
+    }
+  } else {
+    cachedCsrfToken = null;
+  }
+
+  const res = await fetchWithTimeout(`${API_BASE_URL}/api/auth/csrf`, {
     method: "GET",
     credentials: "include",
   });
-  const payload = (await res.json()) as { data?: { csrfToken?: string } };
-  const token = payload.data?.csrfToken || readCookie("nexus_csrf") || "";
-  cachedCsrfToken = token;
+  syncCsrfFromResponse(res);
+
+  const payload = (await res.json().catch(() => null)) as {
+    success?: boolean;
+    data?: { csrfToken?: string };
+    error?: { message?: string; code?: string; details?: unknown };
+  } | null;
+
+  if (!res.ok || !payload?.success) {
+    throw new ApiError(
+      payload?.error?.message || `Failed to initialize security token (${res.status}).`,
+      res.status,
+      payload?.error?.code || "CSRF_INIT_FAILED",
+      payload?.error?.details
+    );
+  }
+
+  const token =
+    payload.data?.csrfToken ||
+    res.headers.get("X-CSRF-Token") ||
+    readCookie("nexus_csrf") ||
+    "";
+  cachedCsrfToken = token || null;
   return token;
 }
 
 export async function apiRequest<T>(
   path: string,
-  options: RequestInit = {}
+  options: RequestInit = {},
+  hasRetriedCsrf = false
 ): Promise<T> {
-  const method = (options.method || "GET").toUpperCase();
-  const headers = new Headers(options.headers);
+  assertValidApiBaseUrl();
 
-  if (options.body && !headers.has("Content-Type")) {
+  const method = (options.method || "GET").toUpperCase();
+  const isMutation = !["GET", "HEAD", "OPTIONS"].includes(method);
+  const headers = new Headers(options.headers);
+  const isFormData = typeof FormData !== "undefined" && options.body instanceof FormData;
+
+  if (options.body && !isFormData && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
 
-  if (!["GET", "HEAD", "OPTIONS"].includes(method)) {
-    const csrf = await ensureCsrfToken();
+  if (isMutation) {
+    const csrf = await ensureCsrfToken(hasRetriedCsrf);
     if (csrf) {
       headers.set("X-CSRF-Token", csrf);
     }
   }
 
-  const response = await fetch(`${API_BASE_URL}${path}`, {
+  const response = await fetchWithTimeout(`${API_BASE_URL}${path}`, {
     ...options,
     method,
     headers,
     credentials: "include",
   });
 
-  // Update cached CSRF token if backend rotated it in response cookie
-  const refreshedCookie = readCookie("nexus_csrf");
-  if (refreshedCookie) {
-    cachedCsrfToken = refreshedCookie;
-  }
+  syncCsrfFromResponse(response);
 
-  const payload = await response.json().catch(() => null);
+  const payload = (await response.json().catch(() => null)) as {
+    success?: boolean;
+    data?: T;
+    error?: { message?: string; code?: string; details?: unknown };
+  } | null;
 
   if (!response.ok || !payload?.success) {
     const errorObj = payload?.error;
+    if (
+      isMutation &&
+      !hasRetriedCsrf &&
+      response.status === 403 &&
+      errorObj?.code &&
+      RETRYABLE_CSRF_CODES.has(errorObj.code)
+    ) {
+      return apiRequest<T>(path, options, true);
+    }
+
     throw new ApiError(
       errorObj?.message || `Request failed with status ${response.status}`,
       response.status,
@@ -96,5 +211,6 @@ export async function apiRequest<T>(
 }
 
 export function getGoogleOAuthUrl(): string {
+  assertValidApiBaseUrl();
   return `${API_BASE_URL}/api/auth/google`;
 }

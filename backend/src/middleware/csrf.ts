@@ -1,29 +1,50 @@
 import { NextFunction, Request, Response } from "express";
-import { env } from "../config/env";
+import { getCrossSiteCookieOptions } from "../config/cookies";
+import { isAllowedOrigin } from "../config/cors";
 import { ForbiddenError } from "../utils/errors";
-import { generateRandomToken, signValue, timingSafeEqualHex, verifySignedValue } from "../utils/crypto";
+import {
+  generateRandomToken,
+  signValue,
+  timingSafeEqualHex,
+  verifySignedValue,
+} from "../utils/crypto";
 
 export const CSRF_COOKIE_NAME = "nexus_csrf";
 export const CSRF_HEADER_NAME = "x-csrf-token";
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
-export function issueCsrfToken(res: Response): string {
+export function issueCsrfToken(res: Response, req?: Request): string {
   const raw = generateRandomToken(24);
   const signed = signValue(raw);
 
-  res.cookie(CSRF_COOKIE_NAME, signed, {
-    httpOnly: false, // Readable by frontend JS to send via X-CSRF-Token header (double-submit pattern)
-    sameSite: "lax",
-    secure: env.NODE_ENV === "production",
-    path: "/",
-    maxAge: 7 * 24 * 60 * 60 * 1000,
-  });
+  res.cookie(
+    CSRF_COOKIE_NAME,
+    signed,
+    getCrossSiteCookieOptions(req, {
+      httpOnly: false, // Readable by frontend JS to send via X-CSRF-Token header (double-submit pattern)
+      maxAge: 7 * 24 * 60 * 60 * 1000,
+    })
+  );
+  res.setHeader("X-CSRF-Token", signed);
 
   return signed;
 }
 
-export function csrfProtection(req: Request, _res: Response, next: NextFunction): void {
+export function clearCsrfCookie(res: Response, req?: Request): void {
+  res.clearCookie(
+    CSRF_COOKIE_NAME,
+    getCrossSiteCookieOptions(req, {
+      httpOnly: false,
+    })
+  );
+}
+
+export function csrfProtection(
+  req: Request,
+  _res: Response,
+  next: NextFunction,
+): void {
   if (SAFE_METHODS.has(req.method.toUpperCase())) {
     next();
     return;
@@ -33,13 +54,16 @@ export function csrfProtection(req: Request, _res: Response, next: NextFunction)
   const origin = req.headers.origin;
   if (origin) {
     try {
-      const allowedOrigin = new URL(env.FRONTEND_URL).origin;
-      if (origin !== allowedOrigin) {
-        next(new ForbiddenError("Invalid request origin.", "CSRF_ORIGIN_MISMATCH"));
+      if (origin && !isAllowedOrigin(origin)) {
+        next(
+          new ForbiddenError("Invalid request origin.", "CSRF_ORIGIN_MISMATCH"),
+        );
         return;
       }
     } catch {
-      next(new ForbiddenError("Origin validation failed.", "CSRF_ORIGIN_MISMATCH"));
+      next(
+        new ForbiddenError("Origin validation failed.", "CSRF_ORIGIN_MISMATCH"),
+      );
       return;
     }
   }

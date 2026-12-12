@@ -17,6 +17,9 @@ import { reelsRouter } from "./modules/reels/reels.routes";
 import { reviewRouter } from "./modules/reels/review.routes";
 import { NotFoundError } from "./utils/errors";
 
+import { corsOptions, isAllowedOrigin } from "./config/cors";
+import { prisma } from "./config/prisma";
+
 export function createApp() {
   const app = express();
 
@@ -28,14 +31,22 @@ export function createApp() {
     })
   );
 
-  app.use(
-    cors({
-      origin: env.FRONTEND_URL,
-      credentials: true,
-      methods: ["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
-      allowedHeaders: ["Content-Type", "X-CSRF-Token"],
-    })
-  );
+
+  app.use((req, res, next) => {
+    const origin = req.headers.origin;
+    if (
+      req.method === "OPTIONS" &&
+      req.headers["access-control-request-private-network"] === "true" &&
+      (!origin || isAllowedOrigin(origin))
+    ) {
+      res.setHeader("Access-Control-Allow-Private-Network", "true");
+    }
+    next();
+  });
+
+  app.use(cors(corsOptions));
+  app.options("*", cors(corsOptions));
+
 
   app.use(globalRateLimiter);
   app.use(express.json({ limit: "1mb" }));
@@ -44,12 +55,31 @@ export function createApp() {
   configurePassport();
   app.use(passport.initialize());
 
-  app.get("/api/health", (_req, res) => {
+  app.get("/api/health", async (req, res) => {
+    let database: "ok" | "error" | "skipped" = "skipped";
+    if (req.query.db === "true") {
+      try {
+        await prisma.$queryRaw`SELECT 1`;
+        database = "ok";
+      } catch {
+        database = "error";
+        res.status(503).json({
+          success: false,
+          error: {
+            code: "DATABASE_UNAVAILABLE",
+            message: "Database connectivity check failed.",
+          },
+        });
+        return;
+      }
+    }
+
     res.json({
       success: true,
       data: {
         status: "ok",
         service: "nexus-backend",
+        ...(database !== "skipped" ? { database } : {}),
         features: {
           googleOAuth: features.googleOAuth,
           gemini: features.gemini,

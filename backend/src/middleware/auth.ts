@@ -2,7 +2,7 @@ import { NextFunction, Request, Response } from "express";
 import { prisma } from "../config/prisma";
 import { hashToken } from "../utils/crypto";
 import { UnauthorizedError } from "../utils/errors";
-import { env } from "../config/env";
+import { getCrossSiteCookieOptions } from "../config/cookies";
 
 export const SESSION_COOKIE_NAME = "nexus_session";
 export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
@@ -25,23 +25,29 @@ declare global {
   }
 }
 
-export function setSessionCookie(res: Response, rawToken: string, expiresAt: Date): void {
-  res.cookie(SESSION_COOKIE_NAME, rawToken, {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: env.NODE_ENV === "production",
-    path: "/",
-    expires: expiresAt,
-  });
+export function setSessionCookie(
+  res: Response,
+  rawToken: string,
+  expiresAt: Date,
+  req?: Request
+): void {
+  res.cookie(
+    SESSION_COOKIE_NAME,
+    rawToken,
+    getCrossSiteCookieOptions(req, {
+      httpOnly: true,
+      expires: expiresAt,
+    })
+  );
 }
 
-export function clearSessionCookie(res: Response): void {
-  res.clearCookie(SESSION_COOKIE_NAME, {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: env.NODE_ENV === "production",
-    path: "/",
-  });
+export function clearSessionCookie(res: Response, req?: Request): void {
+  res.clearCookie(
+    SESSION_COOKIE_NAME,
+    getCrossSiteCookieOptions(req, {
+      httpOnly: true,
+    })
+  );
 }
 
 async function resolveSession(req: Request): Promise<void> {

@@ -1,5 +1,6 @@
 import { NextFunction, Request, Response } from "express";
 import passport from "passport";
+import { getCrossSiteCookieOptions } from "../../config/cookies";
 import { env, features } from "../../config/env";
 import { issueCsrfToken } from "../../middleware/csrf";
 import { clearSessionCookie, setSessionCookie } from "../../middleware/auth";
@@ -36,16 +37,16 @@ function getSessionMeta(req: Request) {
   };
 }
 
-export function getCsrfTokenHandler(_req: Request, res: Response): void {
-  const csrfToken = issueCsrfToken(res);
+export function getCsrfTokenHandler(req: Request, res: Response): void {
+  const csrfToken = issueCsrfToken(res, req);
   res.json({ success: true, data: { csrfToken } });
 }
 
 export async function registerHandler(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     const { user, session } = await registerUser(req.body, getSessionMeta(req));
-    setSessionCookie(res, session.rawToken, session.expiresAt);
-    issueCsrfToken(res);
+    setSessionCookie(res, session.rawToken, session.expiresAt, req);
+    issueCsrfToken(res, req);
     res.status(201).json({
       success: true,
       data: { user },
@@ -58,8 +59,8 @@ export async function registerHandler(req: Request, res: Response, next: NextFun
 export async function loginHandler(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     const { user, session } = await loginUser(req.body, getSessionMeta(req));
-    setSessionCookie(res, session.rawToken, session.expiresAt);
-    issueCsrfToken(res);
+    setSessionCookie(res, session.rawToken, session.expiresAt, req);
+    issueCsrfToken(res, req);
     res.json({
       success: true,
       data: { user },
@@ -74,7 +75,8 @@ export async function logoutHandler(req: Request, res: Response, next: NextFunct
     if (req.sessionId) {
       await logoutSession(req.sessionId);
     }
-    clearSessionCookie(res);
+    clearSessionCookie(res, req);
+    issueCsrfToken(res, req);
     res.json({
       success: true,
       data: { message: "Signed out successfully." },
@@ -138,13 +140,15 @@ export function googleOAuthStartHandler(req: Request, res: Response, next: NextF
   const state = generateRandomToken(24);
   const signedState = signValue(state);
 
-  res.cookie(OAUTH_STATE_COOKIE, signedState, {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: env.NODE_ENV === "production",
-    path: "/api/auth/google",
-    maxAge: 10 * 60 * 1000,
-  });
+  res.cookie(
+    OAUTH_STATE_COOKIE,
+    signedState,
+    getCrossSiteCookieOptions(req, {
+      httpOnly: true,
+      path: "/api/auth/google",
+      maxAge: 10 * 60 * 1000,
+    })
+  );
 
   passport.authenticate("google", {
     scope: ["profile", "email"],
@@ -163,12 +167,13 @@ export function googleOAuthCallbackHandler(req: Request, res: Response, next: Ne
   const queryState = typeof req.query.state === "string" ? req.query.state : "";
   const cookieStateRaw = req.cookies?.[OAUTH_STATE_COOKIE];
 
-  res.clearCookie(OAUTH_STATE_COOKIE, {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: env.NODE_ENV === "production",
-    path: "/api/auth/google",
-  });
+  res.clearCookie(
+    OAUTH_STATE_COOKIE,
+    getCrossSiteCookieOptions(req, {
+      httpOnly: true,
+      path: "/api/auth/google",
+    })
+  );
 
   const verifiedCookieState =
     typeof cookieStateRaw === "string" ? verifySignedValue(cookieStateRaw) : null;
@@ -192,8 +197,8 @@ export function googleOAuthCallbackHandler(req: Request, res: Response, next: Ne
 
       try {
         const { session } = await authenticateWithGoogleProfile(profile, getSessionMeta(req));
-        setSessionCookie(res, session.rawToken, session.expiresAt);
-        issueCsrfToken(res);
+        setSessionCookie(res, session.rawToken, session.expiresAt, req);
+        issueCsrfToken(res, req);
         res.redirect(`${env.FRONTEND_URL}/dashboard`);
       } catch (authErr) {
         const errorCode =
@@ -246,7 +251,7 @@ export async function resetPasswordHandler(
 ): Promise<void> {
   try {
     await resetPasswordWithToken(req.body.resetToken, req.body.newPassword);
-    clearSessionCookie(res);
+    clearSessionCookie(res, req);
     res.json({
       success: true,
       data: {
