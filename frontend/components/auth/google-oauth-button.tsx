@@ -4,14 +4,20 @@ import React from "react";
 import { Button } from "@/components/ui/button";
 import { getGoogleOAuthUrl } from "@/lib/api";
 
-export function GoogleOAuthButton({ label = "Continue with Google" }: { label?: string }) {
+export function GoogleOAuthButton({
+  label = "Continue with Google",
+  returnTo,
+}: {
+  label?: string;
+  returnTo?: string;
+}) {
   return (
     <Button
       type="button"
       variant="outline"
       className="h-10 w-full gap-2.5 font-medium"
       onClick={() => {
-        window.location.href = getGoogleOAuthUrl();
+        window.location.href = getGoogleOAuthUrl(returnTo);
       }}
     >
       <svg className="h-4 w-4" viewBox="0 0 24 24" aria-hidden="true">
