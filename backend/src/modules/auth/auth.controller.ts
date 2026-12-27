@@ -29,6 +29,28 @@ import {
 } from "./auth.service";
 
 const OAUTH_STATE_COOKIE = "nexus_oauth_state";
+const OAUTH_RETURN_COOKIE = "nexus_oauth_return";
+
+function getSafeOAuthReturnTo(value: unknown): string {
+  if (typeof value !== "string") return "/dashboard";
+
+  try {
+    const target = new URL(value, env.FRONTEND_URL);
+    const frontend = new URL(env.FRONTEND_URL);
+
+    // Only allow the intended internal confirmation page.
+    if (
+      target.origin !== frontend.origin ||
+      target.pathname !== "/share/confirm"
+    ) {
+      return "/dashboard";
+    }
+
+    return `${target.pathname}${target.search}`;
+  } catch {
+    return "/dashboard";
+  }
+}
 
 function getSessionMeta(req: Request) {
   return {
@@ -42,7 +64,11 @@ export function getCsrfTokenHandler(req: Request, res: Response): void {
   res.json({ success: true, data: { csrfToken } });
 }
 
-export async function registerHandler(req: Request, res: Response, next: NextFunction): Promise<void> {
+export async function registerHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
   try {
     const { user, session } = await registerUser(req.body, getSessionMeta(req));
     setSessionCookie(res, session.rawToken, session.expiresAt, req);
@@ -56,7 +82,11 @@ export async function registerHandler(req: Request, res: Response, next: NextFun
   }
 }
 
-export async function loginHandler(req: Request, res: Response, next: NextFunction): Promise<void> {
+export async function loginHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
   try {
     const { user, session } = await loginUser(req.body, getSessionMeta(req));
     setSessionCookie(res, session.rawToken, session.expiresAt, req);
@@ -70,7 +100,11 @@ export async function loginHandler(req: Request, res: Response, next: NextFuncti
   }
 }
 
-export async function logoutHandler(req: Request, res: Response, next: NextFunction): Promise<void> {
+export async function logoutHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
   try {
     if (req.sessionId) {
       await logoutSession(req.sessionId);
@@ -86,7 +120,11 @@ export async function logoutHandler(req: Request, res: Response, next: NextFunct
   }
 }
 
-export async function meHandler(req: Request, res: Response, next: NextFunction): Promise<void> {
+export async function meHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
   try {
     const profile = await getAuthProfile(req.authUser!.id);
     res.json({
@@ -98,9 +136,16 @@ export async function meHandler(req: Request, res: Response, next: NextFunction)
   }
 }
 
-export async function verifyEmailHandler(req: Request, res: Response, next: NextFunction): Promise<void> {
+export async function verifyEmailHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
   try {
-    const verifiedAt = await verifyEmailOwnership(req.authUser!.id, req.body.code);
+    const verifiedAt = await verifyEmailOwnership(
+      req.authUser!.id,
+      req.body.code,
+    );
     res.json({
       success: true,
       data: { emailVerifiedAt: verifiedAt },
@@ -113,7 +158,7 @@ export async function verifyEmailHandler(req: Request, res: Response, next: Next
 export async function resendVerificationHandler(
   req: Request,
   res: Response,
-  next: NextFunction
+  next: NextFunction,
 ): Promise<void> {
   try {
     await resendEmailVerification(req.authUser!.id);
@@ -126,13 +171,17 @@ export async function resendVerificationHandler(
   }
 }
 
-export function googleOAuthStartHandler(req: Request, res: Response, next: NextFunction): void {
+export function googleOAuthStartHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): void {
   if (!features.googleOAuth) {
     next(
       new ServiceUnavailableError(
         "Google OAuth is not configured on this server.",
-        "GOOGLE_OAUTH_NOT_CONFIGURED"
-      )
+        "GOOGLE_OAUTH_NOT_CONFIGURED",
+      ),
     );
     return;
   }
@@ -147,7 +196,19 @@ export function googleOAuthStartHandler(req: Request, res: Response, next: NextF
       httpOnly: true,
       path: "/api/auth/google",
       maxAge: 10 * 60 * 1000,
-    })
+    }),
+  );
+
+  const returnTo = getSafeOAuthReturnTo(req.query.returnTo);
+
+  res.cookie(
+    OAUTH_RETURN_COOKIE,
+    signValue(returnTo),
+    getCrossSiteCookieOptions(req, {
+      httpOnly: true,
+      path: "/api/auth/google",
+      maxAge: 10 * 60 * 1000,
+    }),
   );
 
   passport.authenticate("google", {
@@ -158,7 +219,11 @@ export function googleOAuthStartHandler(req: Request, res: Response, next: NextF
   })(req, res, next);
 }
 
-export function googleOAuthCallbackHandler(req: Request, res: Response, next: NextFunction): void {
+export function googleOAuthCallbackHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): void {
   if (!features.googleOAuth) {
     res.redirect(`${env.FRONTEND_URL}/login?error=google_not_configured`);
     return;
@@ -172,16 +237,37 @@ export function googleOAuthCallbackHandler(req: Request, res: Response, next: Ne
     getCrossSiteCookieOptions(req, {
       httpOnly: true,
       path: "/api/auth/google",
-    })
+    }),
+  );
+
+  const returnCookieRaw = req.cookies?.[OAUTH_RETURN_COOKIE];
+
+  const verifiedReturnTo =
+    typeof returnCookieRaw === "string"
+      ? verifySignedValue(returnCookieRaw)
+      : null;
+
+  res.clearCookie(
+    OAUTH_RETURN_COOKIE,
+    getCrossSiteCookieOptions(req, {
+      httpOnly: true,
+      path: "/api/auth/google",
+    }),
   );
 
   const verifiedCookieState =
-    typeof cookieStateRaw === "string" ? verifySignedValue(cookieStateRaw) : null;
+    typeof cookieStateRaw === "string"
+      ? verifySignedValue(cookieStateRaw)
+      : null;
 
-  if (!queryState || !verifiedCookieState || !timingSafeEqualHex(
-    Buffer.from(queryState).toString("hex"),
-    Buffer.from(verifiedCookieState).toString("hex")
-  )) {
+  if (
+    !queryState ||
+    !verifiedCookieState ||
+    !timingSafeEqualHex(
+      Buffer.from(queryState).toString("hex"),
+      Buffer.from(verifiedCookieState).toString("hex"),
+    )
+  ) {
     res.redirect(`${env.FRONTEND_URL}/login?error=invalid_oauth_state`);
     return;
   }
@@ -196,23 +282,33 @@ export function googleOAuthCallbackHandler(req: Request, res: Response, next: Ne
       }
 
       try {
-        const { session } = await authenticateWithGoogleProfile(profile, getSessionMeta(req));
+        const { session } = await authenticateWithGoogleProfile(
+          profile,
+          getSessionMeta(req),
+        );
         setSessionCookie(res, session.rawToken, session.expiresAt, req);
         issueCsrfToken(res, req);
-        res.redirect(`${env.FRONTEND_URL}/dashboard`);
+        
+        const returnTo = getSafeOAuthReturnTo(verifiedReturnTo);
+        res.redirect(`${env.FRONTEND_URL}${returnTo}`);
+        
       } catch (authErr) {
         const errorCode =
-          authErr instanceof AppError ? authErr.code.toLowerCase() : "google_auth_failed";
-        res.redirect(`${env.FRONTEND_URL}/login?error=${encodeURIComponent(errorCode)}`);
+          authErr instanceof AppError
+            ? authErr.code.toLowerCase()
+            : "google_auth_failed";
+        res.redirect(
+          `${env.FRONTEND_URL}/login?error=${encodeURIComponent(errorCode)}`,
+        );
       }
-    }
+    },
   )(req, res, next);
 }
 
 export async function forgotPasswordHandler(
   req: Request,
   res: Response,
-  next: NextFunction
+  next: NextFunction,
 ): Promise<void> {
   try {
     await requestPasswordReset(req.body.email);
@@ -231,7 +327,7 @@ export async function forgotPasswordHandler(
 export async function verifyResetCodeHandler(
   req: Request,
   res: Response,
-  next: NextFunction
+  next: NextFunction,
 ): Promise<void> {
   try {
     const result = await verifyPasswordResetCode(req.body.email, req.body.code);
@@ -247,7 +343,7 @@ export async function verifyResetCodeHandler(
 export async function resetPasswordHandler(
   req: Request,
   res: Response,
-  next: NextFunction
+  next: NextFunction,
 ): Promise<void> {
   try {
     await resetPasswordWithToken(req.body.resetToken, req.body.newPassword);
@@ -255,7 +351,8 @@ export async function resetPasswordHandler(
     res.json({
       success: true,
       data: {
-        message: "Your password has been reset. Please sign in with your new password.",
+        message:
+          "Your password has been reset. Please sign in with your new password.",
       },
     });
   } catch (err) {
@@ -266,7 +363,7 @@ export async function resetPasswordHandler(
 export async function updateProfileHandler(
   req: Request,
   res: Response,
-  next: NextFunction
+  next: NextFunction,
 ): Promise<void> {
   try {
     const user = await updateUserProfile(req.authUser!.id, req.body.name);
@@ -282,13 +379,15 @@ export async function updateProfileHandler(
 export async function changePasswordHandler(
   req: Request,
   res: Response,
-  next: NextFunction
+  next: NextFunction,
 ): Promise<void> {
   try {
     await changeUserPassword(req.authUser!.id, req.sessionId!, req.body);
     res.json({
       success: true,
-      data: { message: "Password updated and other active sessions signed out." },
+      data: {
+        message: "Password updated and other active sessions signed out.",
+      },
     });
   } catch (err) {
     next(err);
@@ -298,10 +397,13 @@ export async function changePasswordHandler(
 export async function revokeOtherSessionsHandler(
   req: Request,
   res: Response,
-  next: NextFunction
+  next: NextFunction,
 ): Promise<void> {
   try {
-    const revokedCount = await revokeOtherSessions(req.authUser!.id, req.sessionId!);
+    const revokedCount = await revokeOtherSessions(
+      req.authUser!.id,
+      req.sessionId!,
+    );
     res.json({
       success: true,
       data: { revokedCount },

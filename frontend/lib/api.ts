@@ -210,7 +210,14 @@ export async function apiRequest<T>(
   return payload.data as T;
 }
 
-export function getGoogleOAuthUrl(): string {
+export function getGoogleOAuthUrl(returnTo?: string): string {
   assertValidApiBaseUrl();
-  return `${API_BASE_URL}/api/auth/google`;
+
+  const url = new URL(`${API_BASE_URL}/api/auth/google`);
+
+  if (returnTo) {
+    url.searchParams.set("returnTo", returnTo);
+  }
+
+  return url.toString();
 }

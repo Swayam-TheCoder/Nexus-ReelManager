@@ -25,9 +25,11 @@ const loginSchema = z.object({
 type LoginValues = z.infer<typeof loginSchema>;
 
 const OAUTH_ERROR_MESSAGES: Record<string, string> = {
-  invalid_oauth_state: "Security state validation failed. Please try Google sign-in again.",
+  invalid_oauth_state:
+    "Security state validation failed. Please try Google sign-in again.",
   google_auth_failed: "Google authentication could not be completed.",
-  google_not_configured: "Google OAuth is not configured on the backend server yet.",
+  google_not_configured:
+    "Google OAuth is not configured on the backend server yet.",
   unverified_account_link_blocked:
     "An unverified email/password account exists for this email. Sign in with your password and verify your email before linking Google.",
   google_email_unverified: "Your Google email address must be verified.",
@@ -44,10 +46,32 @@ function LoginFormContent() {
     const errParam = searchParams.get("error");
     if (errParam) {
       setServerError(
-        OAUTH_ERROR_MESSAGES[errParam] || "Unable to complete sign-in. Please try again."
+        OAUTH_ERROR_MESSAGES[errParam] ||
+          "Unable to complete sign-in. Please try again.",
       );
     }
   }, [searchParams]);
+
+  const requestedReturnTo = searchParams.get("returnTo");
+
+  const returnTo = (() => {
+    if (!requestedReturnTo) return "/dashboard";
+
+    try {
+      const target = new URL(requestedReturnTo, window.location.origin);
+
+      if (
+        target.origin === window.location.origin &&
+        target.pathname === "/share/confirm"
+      ) {
+        return `${target.pathname}${target.search}`;
+      }
+    } catch {
+      // Invalid return URL
+    }
+
+    return "/dashboard";
+  })();
 
   const {
     register,
@@ -63,7 +87,7 @@ function LoginFormContent() {
       const data = await authService.login(values);
       setUser(data.user);
       toast({ type: "success", title: "Welcome back to NEXUS" });
-      router.push("/dashboard");
+      router.push(returnTo);
     } catch (err) {
       const message =
         err instanceof ApiError ? err.message : "Invalid email or password.";
@@ -77,7 +101,7 @@ function LoginFormContent() {
       subtitle="Sign in to access your NEXUS knowledge library"
     >
       <div className="space-y-4">
-        <GoogleOAuthButton label="Continue with Google" />
+        <GoogleOAuthButton label="Continue with Google" returnTo={returnTo}/>
 
         <div className="relative flex items-center py-1">
           <div className="flex-grow border-t border-border" />
@@ -106,7 +130,9 @@ function LoginFormContent() {
               autoComplete="email"
               {...register("email")}
             />
-            {errors.email && <p className="text-xs text-destructive">{errors.email.message}</p>}
+            {errors.email && (
+              <p className="text-xs text-destructive">{errors.email.message}</p>
+            )}
           </div>
 
           <div className="space-y-1.5">
@@ -127,18 +153,27 @@ function LoginFormContent() {
               {...register("password")}
             />
             {errors.password && (
-              <p className="text-xs text-destructive">{errors.password.message}</p>
+              <p className="text-xs text-destructive">
+                {errors.password.message}
+              </p>
             )}
           </div>
 
           <Button type="submit" className="h-10 w-full" disabled={isSubmitting}>
-            {isSubmitting ? <Loader2 className="h-4 w-4 animate-spin" /> : "Sign in"}
+            {isSubmitting ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              "Sign in"
+            )}
           </Button>
         </form>
 
         <p className="text-center text-xs text-muted-foreground">
           New to NEXUS?{" "}
-          <Link href="/register" className="font-medium text-primary hover:underline">
+          <Link
+            href="/register"
+            className="font-medium text-primary hover:underline"
+          >
             Create an account
           </Link>
         </p>
